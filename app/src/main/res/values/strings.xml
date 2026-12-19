@@ -1,0 +1,87 @@
+<resources>
+    <string name="app_name">MindSparQ Office</string>
+    <string name="app_subtitle">Universal Document &amp; AI Suite</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_ai">AI Office</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home Dashboard -->
+    <string name="search_documents_hint">Search documents, PDFs, notes…</string>
+    <string name="action_open_file">Open File</string>
+    <string name="action_open_folder">Import Folder</string>
+    <string name="action_create_pdf">Create PDF</string>
+    <string name="action_voice_transcribe">Voice Notes</string>
+    <string name="action_ai_assistant">AI Office</string>
+    <string name="section_recent_documents">Recent Documents</string>
+    <string name="section_favorites">Pinned &amp; Favorites</string>
+    <string name="section_local_workspace">Local-First Workspace</string>
+    <string name="empty_recent_title">No documents opened yet</string>
+    <string name="empty_recent_subtitle">Open any PDF, Office document, or folder from your device using Android Storage Access Framework.</string>
+
+    <!-- File Manager -->
+    <string name="files_title">Document Library</string>
+    <string name="filter_all">All</string>
+    <string name="filter_pdf">PDF</string>
+    <string name="filter_word">Word</string>
+    <string name="filter_sheets">Sheets</string>
+    <string name="filter_slides">Slides</string>
+    <string name="filter_notes">Notes &amp; Text</string>
+    <string name="filter_images">Images</string>
+    <string name="action_open_external">Open With External App</string>
+    <string name="action_share">Share</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_delete">Remove</string>
+    <string name="action_favorite">Toggle Favorite</string>
+    <string name="action_convert_to_pdf">Export as PDF</string>
+
+    <!-- PDF Reader -->
+    <string name="pdf_thumbnails">Pages</string>
+    <string name="pdf_bookmarks">Bookmarks</string>
+    <string name="pdf_ask_ai">Ask AI</string>
+    <string name="pdf_jump_to_page">Go to Page</string>
+    <string name="pdf_error_password_title">Password-Protected PDF</string>
+    <string name="pdf_error_password_body">Android PdfRenderer detected encryption on this document. Password decryption is scheduled for Phase 2 (PDFBox / Commercial SDK integration). You can open it with an external PDF reader.</string>
+    <string name="pdf_error_corrupt_title">Unable to Render Document</string>
+    <string name="pdf_error_corrupt_body">This file appears damaged or is not a valid PDF document. The original file has been preserved untouched.</string>
+    <string name="pdf_error_permission_title">File Access Revoked</string>
+    <string name="pdf_error_permission_body">Permission to read this document is no longer granted by the storage provider. Re-select the file to restore access.</string>
+
+    <!-- Office Inspector -->
+    <string name="office_routing_notice_title">Phase 1 Document Router</string>
+    <string name="office_routing_notice_body">MindSparQ Office verified this document\'s MIME type and binary signature. Native in-app editing for Word, Excel, and PowerPoint is planned for Phase 3 via a licensed engine adapter. Open it in a compatible external app to edit while keeping the original file intact.</string>
+
+    <!-- AI Office & Transcription -->
+    <string name="ai_title">MindSparQ AI Office</string>
+    <string name="ai_high_thinking_label">Deep Thinking</string>
+    <string name="ai_high_thinking_desc">Gemini 4 Carbon · High Reasoning</string>
+    <string name="ai_standard_desc">Gemini 4 Hydrogen · Fast</string>
+    <string name="ai_prompt_hint">Ask about a document, translate EN ↔ नेपाली, build formulas…</string>
+    <string name="ai_record_voice">Record Voice</string>
+    <string name="ai_stop_recording">Stop &amp; Transcribe</string>
+    <string name="ai_import_audio">Transcribe Audio File</string>
+    <string name="ai_consent_title">Send Content to Gemini AI?</string>
+    <string name="ai_consent_body">MindSparQ Office is local-first. Only the prompt, selected text, audio clip, or active PDF page you explicitly submit will be processed by Firebase AI Logic.</string>
+    <string name="ai_local_only_notice">AI features are paused because Local-Only Privacy Mode is enabled in Settings.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_reader_defaults">PDF Reader Defaults</string>
+    <string name="settings_privacy_ai">Local-First &amp; AI Privacy</string>
+    <string name="settings_engines">Document Engines &amp; Architecture</string>
+    <string name="settings_clear_cache">Clear Render Cache</string>
+
+    <!-- Accessibility -->
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_search">Search documents</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_zoom_in">Zoom in</string>
+    <string name="cd_zoom_out">Zoom out</string>
+    <string name="cd_add_bookmark">Bookmark current page</string>
+    <string name="cd_record_audio">Record audio for transcription</string>
+    <string name="cd_send_prompt">Send AI prompt</string>
+</resources>

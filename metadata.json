@@ -1,0 +1,6 @@
+{
+  "name": "MindSparQ Office",
+  "description": "Local-first universal document reader, PDF viewer, file manager, and Gemini AI Office assistant with voice transcription and deep reasoning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1103 @@
+Worked for 1m 11s
+
+### MindSparQ Office — Approved Engineering Blueprint
+
+अब हामी MindSparQ Office लाई वास्तविक software product का रूपमा निर्माण गर्ने चरणमा प्रवेश गर्छौँ।
+
+तपाईंका निर्णयअनुसार यसको मुख्य सिद्धान्त यस्तो हुनेछ:
+
+Local-first + Hybrid Document Engines + Full PDF Editing + Commercial Licensing + Apple-inspired UI + Integrated Multi-provider AI.
+
+यसको अर्थ:
+
+* इन्टरनेट नभए पनि सामान्य Office र PDF काम गर्न मिल्ने।
+
+* कुनै अनिवार्य subscription नहुने।
+
+* Microsoft Office का document formats खोल्ने र सम्भव भएसम्म formatting जोगाउने।
+
+* PDF Reader मात्र होइन, वास्तविक PDF editing गर्ने।
+
+* आफ्नै API keys प्रयोग गरेर AI providers जोड्न सकिने।
+
+* भविष्यमा Windows, Linux, iOS र Web विस्तार गर्न मिल्ने।
+
+* कुनै existing project वा working code नष्ट नगर्ने।
+
+* Mockup लाई वास्तविक feature भनेर प्रस्तुत नगर्ने।
+
+### MindSparQ Office
+
+Universal Office & Document Productivity Platform
+
+![Document Management Dashboard UI by Tushar vaghasiya  on Dribbble](https://images.openai.com/static-rsc-4/0SK2HiZHx1Pc1QGHl35RrWkkcimx8qwpb4X6XTXBQhiyyejl5VUauNM0zhpKugRA9egFInnF1tVplUonyaieID_7cWiSybzO32pbssG0QzzINOyN4AwbfXXsTQXimLJzfpWIk0dUm-JTqodS2LwKkOTbYC_P06XBiYHI9Hs6KkFxv0LKFNx0fUz5WybYBvm0?purpose=fullsize)
+
+Primary platform
+
+Android
+
+Storage
+
+Local-first
+
+Editor architecture
+
+Hybrid engines
+
+Business model
+
+Commercial-ready
+
+### 1\. Approved architecture decisions
+
+| Area           | Final decision                 |
+| -------------- | ------------------------------ |
+| Project        | MindSparQ Office               |
+| Android        | Kotlin + Jetpack Compose       |
+| Office engines | Hybrid                         |
+| PDF            | Full professional editor       |
+| Storage        | Local-first                    |
+| Cloud          | Optional future extension      |
+| Licensing      | Commercial-compatible          |
+| UI             | Apple-inspired original design |
+| AI             | Integrated multi-provider      |
+| Database       | SQLite / Room                  |
+| File access    | Android SAF                    |
+| Architecture   | Modular, engine-independent    |
+| Offline        | Core features work offline     |
+
+महत्त्वपूर्ण licensing decision: Commercial-ready भन्नाले हामीले आफ्नो application मा प्रयोग गर्ने हरेक dependency को redistribution र embedding rights जाँच्नुपर्छ। उदाहरणका लागि, ONLYOFFICE Community को AGPL version लाई सामान्य proprietary application मा जस्ताको तस्तै embed गर्ने निर्णय गर्दैनौँ। त्यसका लागि commercial SDK licence वा छुट्टै compatible alternative आवश्यक पर्न सक्छ।
+
+### 2\. Technology and dependency licensing matrix
+
+हामीले प्रत्येक engine लाई तीन वर्गमा छुट्याउनेछौँ:
+
+* Approved: Commercial application मा प्रयोग गर्न मिल्ने उपयुक्त licensing।
+
+* Conditional: License, version वा distribution model जाँचेर मात्र।
+
+* Commercial SDK: Vendor बाट commercial agreement आवश्यक पर्ने।
+
+| Technology           | काम                      | License / model                               | निर्णय |
+| -------------------- | ------------------------ | --------------------------------------------- | ------ |
+| Kotlin               | Android language         | Apache 2.0                                    |        |
+| Jetpack Compose      | UI                       | Apache 2.0                                    |        |
+| Room / SQLite        | Database                 | Apache 2.0 / public domain core               |        |
+| Android PdfRenderer  | PDF rendering            | Android platform API                          |        |
+| PDFBox               | PDF processing           | Apache 2.0                                    |        |
+| PDFBox-Android       | Android PDF manipulation | Apache 2.0 port                               |        |
+| Tesseract            | OCR                      | Apache 2.0                                    |        |
+| ML Kit Scanner       | Document scanning        | Google SDK terms                              |        |
+| ONLYOFFICE Developer | Office editor            | Commercial                                    |        |
+| ONLYOFFICE Community | Office editor            | AGPL-3.0                                      |        |
+| Collabora            | Office editor            | Open-source components + commercial offerings |        |
+| PDF.js               | PDF rendering            | Apache 2.0                                    |        |
+| Supabase             | Optional cloud           | Open-source core + hosted service terms       |        |
+| Gemini API           | AI                       | API terms and pricing                         |        |
+| OpenAI API           | AI                       | API terms and pricing                         |        |
+| Anthropic API        | AI                       | API terms and pricing                         |        |
+
+Sources: A Java PDF Library +9
+
+### 2.1 Critical licensing decisions
+
+ONLYOFFICE
+
+हामीले दुईवटा विकल्प राख्नेछौँ:
+
+* Developer Edition को commercial licensing लिएर WebView-based mobile integration गर्ने।
+
+* यदि लागत उपयुक्त भएन भने Collabora को commercial integration विकल्प वा अर्को compatible engine मूल्याङ्कन गर्ने।
+
+ONLYOFFICE को आधिकारिक documentation अनुसार mobile WebView editor सुविधा commercial builds मा उपलब्ध छ। यसको Development Server license र अन्तिम ग्राहकलाई branded service उपलब्ध गराउने Single Server/Cluster license बीच पनि भिन्नता छ। त्यसैले केवल development license किनेर production users लाई सेवा दिन मिल्छ भनेर मान्नु हुँदैन। ONLYOFFICE Help Center +1
+
+Official references:
+
+* [ONLYOFFICE Developer licensing FAQ](https://helpcenter.onlyoffice.com/docs/installation/developer/faq?utm_source=chatgpt.com)
+
+* [ONLYOFFICE edition comparison](https://www.onlyoffice.com/compare-editions?utm_source=chatgpt.com)
+
+Collabora
+
+यसलाई दोस्रो प्रमुख candidate बनाउनेछौँ। यसको Android application ले LibreOffice-based editing engine प्रयोग गर्छ र DOCX, XLSX, PPTX लगायतका formats समर्थन गर्छ। तर हाम्रो आफ्नै branded application मा redistribution वा embedding गर्ने अधिकार छुट्टै जाँच्नुपर्छ। Apps on Google Play +1
+
+PDFBox
+
+PDFBox लाई PDF manipulation का लागि प्रयोग गर्न सकिन्छ। Android port उपलब्ध छ, तर यसको documented upstream base पुरानो PDFBox 2.0.27 हो। त्यसैले production मा लग्नुअघि compatibility, maintenance, security patches र supported PDF features को परीक्षण अनिवार्य हुनेछ। A Java PDF Library +1
+
+### 2.2 एउटा महत्त्वपूर्ण PDF engineering निर्णय
+
+PDF editing का दुई फरक स्तर हुन्छन्:
+
+* Structural editing: pages, annotations, forms, signatures, metadata, images।
+
+* Native content editing: पहिलेको PDF text लाई मूल layout, font र paragraph structure नबिगारी परिवर्तन गर्ने।
+
+दोस्रो काम निकै जटिल हुन्छ। PDFBox प्रयोग गरेर हरेक PDF को original text लाई Word जस्तै edit गर्न सकिन्छ भनेर दाबी गर्नु गलत हुन्छ।
+
+त्यसैले PDF module मा तीनवटा capability राख्ने:
+
+* Native PDF editing।
+
+* Overlay editing जहाँ मूल content माथि नयाँ content थपिन्छ।
+
+* OCR-assisted reconstruction जहाँ आवश्यक भएमा scanned PDF लाई editable document मा रूपान्तरण गरिन्छ।
+
+यदि professional native text editing अत्यावश्यक भयो भने Apryse, Nutrient वा Foxit जस्ता commercial PDF SDK को अलग-अलग technical र financial evaluation गर्ने। कुनै vendor लाई परीक्षण नगरी छनोट गर्ने छैनौँ।
+
+### 3\. Complete system architecture
+
+हामीले application लाई ७ वटा architectural layers मा विभाजन गर्नेछौँ।
+
+### MindSparQ Office – System Architecture
+
+Presentation Layer
+
+Jetpack Compose · Apple-inspired UI · Navigation · Themes
+
+Application Layer
+
+Dashboard · File Manager · Reader · Editor · Scanner · AI
+
+Domain Layer
+
+Use Cases · Document Models · Repository Contracts · Policies
+
+Document Engine Layer
+
+PDF Engine
+
+Renderer + PDFBox + adapters
+
+Office Engine
+
+Commercial engine adapters
+
+OCR Engine
+
+ML Kit + Tesseract
+
+AI Engine
+
+Provider adapters
+
+Data Layer
+
+Room · Files · Cache
+
+Integration Layer
+
+Android SAF · APIs · Cloud
+
+### 3.1 Module ownership
+
+| Module            | Responsibility            |
+| ----------------- | ------------------------- |
+| app               | Application entry point   |
+| core:common       | Shared utilities          |
+| core:designsystem | Apple-inspired design     |
+| core:navigation   | Screen navigation         |
+| core:database     | Room database             |
+| core:storage      | Local file access         |
+| core:document     | Document abstractions     |
+| feature:home      | Dashboard                 |
+| feature:files     | File manager              |
+| feature:reader    | Document reader           |
+| feature:pdf       | PDF tools                 |
+| feature:scanner   | Scanning                  |
+| feature:office    | Office editor integration |
+| feature:ai        | AI assistant              |
+| feature:settings  | Settings                  |
+| engine:pdf        | PDF adapters              |
+| engine:office     | Office adapters           |
+| engine:ocr        | OCR adapters              |
+| engine:ai         | AI provider adapters      |
+
+### 4\. Universal Document Router
+
+यो हाम्रो application को सबैभन्दा महत्त्वपूर्ण architectural component हुनेछ।
+
+जब user ले कुनै document खोल्छ, त्यसलाई extension मात्र हेरेर खोल्ने होइन। MIME type, file signature, file size र available engine समेत जाँच गर्नुपर्छ।
+
+उदाहरण:
+
+User opens a file
+
+`Research_Thesis.docx`
+
+Document Router
+
+Inspect MIME · Signature · Permissions
+
+Format Registry
+
+DOCX → Word document
+
+Office Engine Adapter
+
+Available engine
+
+Open original document, preserve content and formatting
+
+Router ले निम्न interface उपलब्ध गराउनेछ:
+
+```kotlin
+interface DocumentEngine {
+    val id: String
+    val supportedFormats: Set<String>
+
+    suspend fun canOpen(
+        document: DocumentSource
+    ): EngineCapability
+
+    suspend fun open(
+        document: DocumentSource,
+        mode: OpenMode
+    ): DocumentSession
+
+    suspend fun close(
+        sessionId: String
+    )
+}
+```
+
+Capability मा निम्न अवस्थाहरू हुनेछन्:
+
+* `READ`
+
+* `ANNOTATE`
+
+* `EDIT`
+
+* `EXPORT`
+
+* `CONVERT`
+
+* `UNSUPPORTED`
+
+यसले गलत रूपमा एउटा PDF viewer लाई full editor भनेर देखाउनबाट रोक्छ।
+
+### 5\. Complete repository structure
+
+हामी एउटा modular Android Gradle project बाट सुरु गर्नेछौँ। Desktop र अन्य platforms का लागि छुट्टै applications पछि थपिनेछन्।
+
+```text
+MindSparQ-Office/
+│
+├── README.md
+├── LICENSE
+├── NOTICE
+├── CONTRIBUTING.md
+├── CHANGELOG.md
+├── SECURITY.md
+│
+├── gradle/
+├── build.gradle.kts
+├── settings.gradle.kts
+├── gradle.properties
+│
+├── app/
+│   └── src/main/
+│       ├── AndroidManifest.xml
+│       └── kotlin/
+│
+├── core/
+│   ├── common/
+│   ├── model/
+│   ├── designsystem/
+│   ├── navigation/
+│   ├── database/
+│   ├── storage/
+│   ├── permissions/
+│   ├── document/
+│   ├── logging/
+│   └── testing/
+│
+├── feature/
+│   ├── home/
+│   ├── files/
+│   ├── recent/
+│   ├── favorites/
+│   ├── reader/
+│   ├── pdf/
+│   ├── scanner/
+│   ├── office/
+│   ├── converter/
+│   ├── ai/
+│   ├── templates/
+│   ├── search/
+│   └── settings/
+│
+├── engine/
+│   ├── pdf-renderer/
+│   ├── pdf-manipulation/
+│   ├── office/
+│   ├── ocr/
+│   ├── image/
+│   └── ai/
+│
+├── data/
+│   ├── local/
+│   ├── repository/
+│   └── backup/
+│
+├── integrations/
+│   ├── onlyoffice/
+│   ├── collabora/
+│   ├── google-ai/
+│   ├── openai/
+│   ├── anthropic/
+│   └── openrouter/
+│
+├── docs/
+│   ├── architecture/
+│   ├── licensing/
+│   ├── api/
+│   ├── formats/
+│   ├── security/
+│   ├── ui/
+│   └── decisions/
+│
+├── config/
+│   ├── dependency-allowlist/
+│   └── license-policy/
+│
+├── scripts/
+│   ├── build/
+│   ├── test/
+│   └── audit/
+│
+└── tests/
+    ├── compatibility/
+    ├── integration/
+    ├── performance/
+    └── regression/
+```
+
+महत्त्वपूर्ण: माथिको संरचना target architecture हो, अहिले नै सयौँ खाली modules सिर्जना गर्नु हुँदैन। Phase अनुसार आवश्यक modules मात्र बनाउने। यसले build time र project complexity घटाउँछ।
+
+### 6\. Engine feasibility and final selection
+
+अब हामीले प्रत्येक engine ले वास्तवमा के गर्न सक्छ भनेर स्पष्ट निर्णय गर्नुपर्छ।
+
+| Engine               | वास्तविक क्षमता                   | हाम्रो निर्णय                     |
+| -------------------- | --------------------------------- | --------------------------------- |
+| Android PdfRenderer  | PDF page rendering                | Primary Android reader            |
+| PDFBox               | PDF creation/manipulation         | PDF processing                    |
+| PDFBox-Android       | Android PDF manipulation          | Prototype and compatibility tests |
+| PDF.js               | Browser-based PDF rendering       | Future Web/Desktop                |
+| ONLYOFFICE Developer | Word/Excel/PowerPoint/PDF editing | Commercial candidate              |
+| Collabora            | Writer/Calc/Impress               | Alternative candidate             |
+| ML Kit Scanner       | Document scanning                 | Primary scanner                   |
+| Tesseract            | OCR                               | Offline OCR                       |
+| Gemini API           | AI document assistance            | Primary AI provider candidate     |
+| OpenRouter           | Multi-model routing               | Additional provider               |
+
+### Engine evaluation gates
+
+Office engine selection
+
+ONLYOFFICE Developer
+
+Commercial evaluation
+
+Native Android WebView integration, supported mobile editor, API, deployment rights and commercial quotation.
+
+Collabora
+
+Alternative evaluation
+
+Native mobile integration, distribution terms, supported formats, custom branding and maintenance agreement.
+
+Selection criteria
+
+* Actual DOCX/XLSX/PPTX compatibility.
+
+* Offline editing capabilities.
+
+* Android performance.
+
+* Commercial redistribution rights.
+
+* Integration cost.
+
+* Long-term maintenance.
+
+* Data privacy.
+
+### My recommended hybrid configuration
+
+* PDF reading: Android PdfRenderer।
+
+* PDF manipulation: PDFBox-Android prototype, followed by compatibility testing।
+
+* Advanced PDF editing: evaluate a commercial SDK if native content editing is required।
+
+* Office editing: commercial ONLYOFFICE Developer or a separately licensed Collabora solution।
+
+* OCR: Tesseract offline + ML Kit Scanner।
+
+* AI: Provider adapter architecture।
+
+* Storage: app-private local storage + user-selected SAF documents।
+
+यसरी Office editing engine पछि परिवर्तन गर्नुपरे पनि File Manager, database, PDF reader र UI पुनः बनाउनुपर्दैन।
+
+### 7\. Database design – Phase 1 schema
+
+प्रारम्भिक Room database मा यी tables बनाउने।
+
+| Table             | Important fields                          |
+| ----------------- | ----------------------------------------- |
+| documents         | id, uri, name, mimeType, size, modifiedAt |
+| folders           | id, parentId, name                        |
+| recent_documents  | documentId, openedAt                      |
+| favorites         | documentId, createdAt                     |
+| reading_progress  | documentId, currentPage, zoom             |
+| bookmarks         | id, documentId, pageNumber, title         |
+| app_settings      | key, value                                |
+| document_metadata | documentId, title, author, pageCount      |
+| ai_providers      | id, provider, enabled                     |
+| ai_preferences    | providerId, model, preferences            |
+
+Phase 1 मा AI provider table तयार राख्न सकिन्छ, तर API calls पछि implement गर्ने। भविष्यका modules का लागि database schema बनाउने नाममा अनावश्यक काम नगर्ने।
+
+Storage policy
+
+* Original documents कहिल्यै अनावश्यक रूपमा modify नगर्ने।
+
+* URI permission persist गर्ने।
+
+* Temporary previews cache मा राख्ने।
+
+* Database मा document metadata मात्र राख्ने।
+
+* Save गर्दा temporary file र atomic replacement strategy प्रयोग गर्ने।
+
+* External file को write permission नभएमा Save As उपलब्ध गराउने।
+
+### 8\. Phase 1 – Actual implementation instructions
+
+First executable milestone
+
+Phase 1 को नाम:
+
+MindSparQ Office – Foundation & Universal Document Reader
+
+यसको लक्ष्य एउटा वास्तविक installable Android APK बनाउनु हो।
+
+### 8.1 Phase 1 feature scope
+
+| Feature                  | Phase 1 status                   |
+| ------------------------ | -------------------------------- |
+| Apple-inspired dashboard | Implement                        |
+| Universal file picker    | Implement                        |
+| SAF document opening     | Implement                        |
+| Local file manager       | Implement                        |
+| Recent documents         | Implement                        |
+| Favorites                | Implement                        |
+| File search              | Implement                        |
+| PDF reader               | Implement                        |
+| PDF thumbnails           | Implement                        |
+| PDF zoom                 | Implement                        |
+| Page navigation          | Implement                        |
+| PDF reading progress     | Implement                        |
+| PDF password handling    | Detect and report                |
+| DOCX/XLSX/PPTX detection | Implement                        |
+| Office editing           | Later phase                      |
+| Office preview           | Only real engine or external app |
+| PDF editing              | Phase 2                          |
+| Scanner/OCR              | Phase 2                          |
+| AI chat                  | Phase 4                          |
+
+यहाँ हाम्रो मुख्य नियम: Phase 1 मा Word Editor, Excel Editor वा PPT Editor को fake interface बनाइने छैन। Office file खोल्दा engine उपलब्ध नभएमा supported external application बाट खोल्ने विकल्प दिनेछौँ।
+
+### 8.2 Dashboard UI design
+
+![Come installare e iniziare a usare la nuova app Microsoft Office per iPad](https://images.openai.com/static-rsc-4/IxPuK4iMu-NmKfz99oPhzfAfwDppi3ZlyTHHkR8yjHN2M7eqrl0RlFtYCJRihJaqJXwdLdhQ4b9787FS35I2Yw2c6pDJOjAryzFHon6latcky5uObkhXxF3HW2G5xNpsYPmQD4xECC-9S72qjb6JjFUW1TxdjVwxgSf-CiwzoeRA0EL88q95JdyQ4W98L0hE?purpose=fullsize)
+
+Dashboard layout:
+
+* Header: MindSparQ Office logo।
+
+* Search bar।
+
+* New Document / Open File।
+
+* Document category shortcuts।
+
+* Recent files।
+
+* Favorites।
+
+* Storage summary।
+
+* Settings and profile।
+
+### 8.3 Navigation structure
+
+### Application navigation
+
+Home
+
+Files
+
+Recent
+
+Favorites
+
+PDF Reader
+
+Settings
+
+Responsive navigation: bottom bar on phones; sidebar on tablets.
+
+### 8.4 Actual development sequence
+
+| Step | Work                  | Acceptance                             |
+| ---- | --------------------- | -------------------------------------- |
+| 1    | Inspect project       | Existing files documented              |
+| 2    | Gradle foundation     | Clean build                            |
+| 3    | Compose design system | Screens render                         |
+| 4    | Navigation            | All routes work                        |
+| 5    | SAF integration       | Real files open                        |
+| 6    | Room database         | Metadata persists                      |
+| 7    | File manager          | Real file operations                   |
+| 8    | PDF renderer          | Real pages display                     |
+| 9    | PDF navigation        | Search/page/zoom works where supported |
+| 10   | Regression tests      | No existing feature broken             |
+
+### 8.5 Phase 1 acceptance criteria
+
+Phase 1 complete भन्नुअघि:
+
+* App वास्तविक Android device मा install हुनुपर्छ।
+
+* कुनै PDF खोल्दा वास्तविक PDF content देखिनुपर्छ।
+
+* 100+ page PDF को thumbnails र scrolling ले app crash गर्नु हुँदैन।
+
+* ठूलो PDF लाई एकैचोटि bitmap मा load गर्नु हुँदैन।
+
+* PDF बन्द गरेर पुनः खोल्दा reading progress recover हुनुपर्छ।
+
+* User ले system picker बाट DOCX/XLSX/PPTX छान्न सक्नुपर्छ।
+
+* Unsupported editing स्पष्ट रूपमा report गर्नुपर्छ।
+
+* Recent files app restart पछि पनि रहनुपर्छ।
+
+* Original document corrupt हुनु हुँदैन।
+
+* No placeholder editor, fake save, dummy export वा non-functional buttons।
+
+### 9\. Google AI Studio – Implementation prompt package
+
+अब वास्तविक development सुरु गराउन प्रयोग गर्ने prompts तयार गरौँ।
+
+यी prompts English मा छन् किनभने coding agents ले technical specifications र acceptance criteria त्यसरी बढी consistent रूपमा follow गर्न सक्छन्।
+
+### Prompt 1 – Existing project audit and preservation
+
+# MINDSparQ OFFICE — EXISTING PROJECT AUDIT
+
+You are the principal Android software architect responsible for the MindSparQ Office project.
+
+IMPORTANT: This is an existing-project-preservation task.
+
+DO NOT create a new project before inspecting the existing environment.
+
+DO NOT delete, overwrite, rename, or replace existing source files.
+
+## Approved Product Decisions
+
+Product: MindSparQ Office
+Platform: Android first
+Language: Kotlin
+UI: Jetpack Compose
+Design: Original Apple-inspired minimalist productivity interface
+Architecture: Modular, hybrid document engines
+Storage: Local-first
+PDF: Full professional editing roadmap
+Office: Commercial-compatible hybrid engine architecture
+AI: Integrated multi-provider architecture
+Business model: Commercial-ready
+
+## Audit Tasks
+
+1. Inspect the complete existing project directory.
+2. Identify the existing Android application and package name.
+3. Inspect Gradle configuration and version catalogs.
+4. Identify existing Kotlin and Java files.
+5. Inspect AndroidManifest.xml.
+6. Inspect existing navigation and UI.
+7. Inspect database and storage implementation.
+8. Identify all installed libraries and plugins.
+9. Inspect build errors and warnings.
+10. Identify existing working functionality.
+11. Identify duplicate or conflicting modules.
+12. Check Android SDK and minimum supported Android version.
+
+## Preservation Requirements
+
+- Preserve existing application IDs.
+- Preserve signing configuration.
+- Preserve existing working features.
+- Preserve project history and Git configuration.
+- Never replace project configuration without justification.
+- Never remove dependencies without checking their usage.
+- Never regenerate an existing project from scratch.
+- Never overwrite user data.
+
+## Architecture Requirements
+
+Prepare an implementation gap analysis against the approved MindSparQ Office architecture.
+
+Propose the minimum safe changes required.
+
+Identify all missing modules and dependencies.
+
+## Deliverables
+
+Create or update only documentation files after confirming that their target paths do not already contain user-authored content.
+
+Produce:
+
+1. PROJECT_AUDIT.md
+2. EXISTING_FEATURES.md
+3. ARCHITECTURE_GAP_ANALYSIS.md
+4. DEPENDENCY_LICENSE_AUDIT.md
+5. PRESERVATION_PLAN.md
+6. PHASE_1_TASKS.md
+
+Do not implement application features yet.
+
+Do not invent files or claim tests were run if they were not run.
+
+Finish with a clear report of the existing project status and recommended next steps.
+
+### Prompt 2 – Phase 1 foundation implementation
+
+# MINDSparQ OFFICE — PHASE 1 IMPLEMENTATION
+
+Implement Phase 1 of the approved MindSparQ Office architecture in the existing Android project.
+
+Follow the approved project audit and preservation plan.
+
+## Goal
+
+Build a functional Android application foundation with a real universal file manager and PDF reader.
+
+## Technology
+
+- Kotlin
+- Jetpack Compose
+- Android Navigation
+- Room
+- Kotlin Coroutines and Flow
+- Android Storage Access Framework
+- Android PdfRenderer
+- Material 3 foundations with an original Apple-inspired visual system.
+
+Use compatible, stable dependencies and verify their current versions before adding them.
+
+## Module 1: Design System
+
+Implement:
+
+- Light and dark themes.
+- Original MindSparQ brand colors.
+- Responsive spacing.
+- Rounded cards.
+- Consistent typography.
+- Accessible controls.
+- Phone and tablet layouts.
+- Reusable buttons, search bars and document rows.
+
+Do not copy Apple's proprietary assets or branding.
+
+## Module 2: Home Dashboard
+
+Implement:
+
+- Application header.
+- Search.
+- Open File.
+- Recent Documents.
+- Favorites.
+- PDF shortcut.
+- File categories.
+- Settings.
+- Empty states.
+
+All visible actions must work.
+
+## Module 3: File Manager
+
+Use Android Storage Access Framework.
+
+Implement:
+
+- Open document picker.
+- Open folder picker.
+- Persist URI permissions where available.
+- File metadata.
+- File type detection.
+- File size.
+- Modified date.
+- Sorting.
+- Filtering.
+- Recent files.
+- Favorites.
+- Rename, move and delete where permissions allow.
+- Share.
+- Open with external applications.
+
+Do not assume that every content URI has a filesystem path.
+
+Never rely only on file extensions. Inspect MIME types and file signatures where appropriate.
+
+## Module 4: Local Database
+
+Implement Room entities and DAOs for:
+
+- Documents.
+- Recent documents.
+- Favorites.
+- Reading progress.
+- Bookmarks.
+- App settings.
+
+Persist document metadata and content URIs, not entire large document files.
+
+## Module 5: Real PDF Reader
+
+Use Android PdfRenderer for actual PDF page rendering.
+
+Implement:
+
+- PDF open.
+- Page rendering.
+- Page thumbnails.
+- Vertical scrolling.
+- Zoom.
+- Page navigation.
+- Current page indicator.
+- Reading progress.
+- Full-screen reading.
+- Dark reading controls.
+- Proper renderer lifecycle management.
+
+Use bounded bitmap caching.
+
+Do not load every PDF page into memory simultaneously.
+
+Handle:
+- Invalid PDF files.
+- Password-protected documents.
+- Very large files.
+- Corrupt files.
+- Permission errors.
+- Renderer errors.
+
+Do not claim password decryption support unless implemented.
+
+## Module 6: Office Document Routing
+
+Detect DOC, DOCX, XLS, XLSX, PPT, PPTX, ODT, ODS and ODP.
+
+If a licensed Office engine is not yet integrated:
+
+- Show the document metadata.
+- Offer Open With.
+- Explain that internal editing is scheduled for a later phase.
+- Never present a static mockup as a working editor.
+
+## Module 7: Testing
+
+Write tests for:
+
+- File type detection.
+- Document repository.
+- Database persistence.
+- SAF URI permissions.
+- PDF page navigation.
+- Reading progress.
+- Large-file memory handling.
+- Navigation.
+- Error states.
+
+## Performance
+
+Prioritize efficient operation on modest Android devices.
+
+Use lazy rendering, background I/O, lifecycle-aware components and bounded caches.
+
+Avoid unnecessary dependencies and background services.
+
+## Final Requirements
+
+Build the application.
+
+Run the available tests.
+
+Fix compilation errors.
+
+Verify real PDF opening on an emulator or connected device when available.
+
+Provide:
+- Files created.
+- Files modified.
+- Dependencies added.
+- Build results.
+- Test results.
+- Incomplete features.
+- Known limitations.
+
+Do not proceed to Phase 2.
+
+Do not implement fake Word, Excel, PowerPoint or PDF editing interfaces.
+
+### Prompt 3 – Independent quality and preservation audit
+
+# MINDSparQ OFFICE — PHASE 1 QUALITY GATE
+
+Act as an independent senior Android QA engineer and software security reviewer.
+
+Audit the implemented Phase 1 without rewriting the application.
+
+## Audit Areas
+
+1. Build integrity.
+2. Existing feature preservation.
+3. Navigation functionality.
+4. File manager functionality.
+5. SAF permission persistence.
+6. Room persistence.
+7. Real PDF rendering.
+8. Large-document performance.
+9. Lifecycle management.
+10. Memory usage.
+11. Error handling.
+12. Accessibility.
+13. Dark mode.
+14. Security.
+15. Dependency licensing.
+
+## Required Tests
+
+Test real PDF documents, not mock data alone.
+
+Include:
+- One-page PDF.
+- Multi-page PDF.
+- 100+ page PDF.
+- Large scanned PDF.
+- Invalid PDF.
+- Encrypted PDF.
+- DOCX, XLSX and PPTX file detection.
+- Missing external editor.
+- Revoked file permission.
+- App restart and reading-progress recovery.
+
+## Strict Rules
+
+- Do not mark untested functionality as complete.
+- Do not claim unsupported document editing.
+- Do not silently replace corrupted documents.
+- Do not remove existing features.
+- Do not introduce new libraries without licensing review.
+- Do not disable failing tests to achieve a passing build.
+
+## Deliverables
+
+Produce:
+
+PHASE_1_QA_REPORT.md
+PHASE_1_COMPATIBILITY_REPORT.md
+PHASE_1_PERFORMANCE_REPORT.md
+PHASE_1_LICENSE_REPORT.md
+
+Provide a pass/fail result for every acceptance criterion.
+
+Only declare Phase 1 complete if all mandatory acceptance criteria pass.
+
+### 10\. Integrated AI architecture
+
+AI लाई एउटा provider मा सीमित नगर्ने। एउटै interface मार्फत विभिन्न AI models प्रयोग गर्न मिल्ने बनाउने।
+
+### MindSparQ AI Gateway
+
+AI Assistant Interface
+
+Ask PDF · Write · Translate · Analyze · Summarize
+
+AI Provider Router
+
+Provider selection · Model routing · Cost controls
+
+Gemini
+
+Google AI
+
+OpenAI
+
+GPT models
+
+Anthropic
+
+Claude models
+
+OpenRouter
+
+Multiple models
+
+DeepSeek
+
+Reasoning models
+
+Custom API
+
+User endpoint
+
+### AI features by document type
+
+| Document   | AI functionality                           |
+| ---------- | ------------------------------------------ |
+| PDF        | Summarize, Q&A, extract                    |
+| Word       | Draft, rewrite, grammar                    |
+| Excel      | Formula generation, analysis               |
+| PowerPoint | Slide outlines, speaker notes              |
+| Scanner    | OCR cleanup, extraction                    |
+| Academic   | Research organization, citation assistance |
+
+### Security rule
+
+तपाईंले local storage रोज्नुभएको छ। त्यसैले AI ले document आफैँ cloud मा upload गर्नु हुँदैन।
+
+* AI processing अघि user consent।
+
+* Selected pages वा selected text मात्र पठाउने विकल्प।
+
+* Provider API key encrypted local storage मा राख्ने।
+
+* Android Keystore प्रयोग गर्ने।
+
+* App मा vendor master API key कहिल्यै hardcode नगर्ने।
+
+* BYOK का जोखिम स्पष्ट गर्ने।
+
+* Enterprise production deployment मा secure backend proxy विकल्प दिने।
+
+AI cloud-enabled हुँदा data external provider मा जान सक्छ। त्यसैले Local-only, Ask-before-upload र Cloud AI मोड छुट्टाछुट्टै उपलब्ध गराउने।
+
+### 11\. Implementation after Phase 1
+
+| Phase | Implementation          | Main technology                        |
+| ----- | ----------------------- | -------------------------------------- |
+| 1     | Foundation + Reader     | Compose, Room, PdfRenderer             |
+| 2     | Professional PDF        | PDFBox, OCR, commercial SDK evaluation |
+| 3     | Office editing          | ONLYOFFICE / Collabora                 |
+| 4     | AI integration          | Gemini, OpenAI, Anthropic              |
+| 5     | Conversion & templates  | Document engines                       |
+| 6     | Cloud and collaboration | Optional backend                       |
+| 7     | Advanced productivity   | Academic tools, workflow               |
+| 8     | Desktop and iOS         | Tauri, platform adapters               |
+
+### 12\. Immediate execution checklist
+
+Phase 1 execution tracker
+
+0/10 completed
+
+Create a GitHub backup / branch of the existing project
+
+Inspect the existing project before changing any files
+
+Approve architecture and licensing documentation
+
+Complete Android dependency and SDK audit
+
+Implement the design system and navigation
+
+Implement SAF file picker and local file manager
+
+Implement Room database
+
+Implement actual PDF rendering
+
+Run Phase 1 QA and regression tests
+
+Create a verified Android APK
+
+### 13\. Important development instruction
+
+Google AI Studio मा काम गर्दा तीनवटा कुरा विशेष ध्यान दिनुहोस्:
+
+* पहिला Prompt 1 चलाउने। Existing project audit नगरी Prompt 2 चलाउन नहुने।
+
+* Project को existing source code र Git history सुरक्षित राख्ने।
+
+* प्रत्येक implementation पछि build, actual device testing र QA report लिनुपर्ने।
+
+Google AI Studio ले आवश्यक repository वा local filesystem पहुँच नपाएको अवस्थामा source project उपलब्ध गराएर वा GitHub-connected development environment प्रयोग गरेर काम गर्नुपर्छ। केवल prompt बाट स्थानीय files स्वतः सुरक्षित रूपमा परिवर्तन भएको मान्नु हुँदैन।
+
+तपाईंको Ubuntu development environment मा पनि सुरुमा Docker वा अनावश्यक heavyweight local AI models नथपेर Android SDK, Gradle र वास्तविक device/emulator परीक्षणमा केन्द्रित रहनु उचित हुन्छ।
+
+### 14\. Official technical references
+
+यी documentation लाई project को `docs/architecture/REFERENCES.md` मा राख्ने:
+
+* [Android Storage Access Framework](https://developer.android.com/guide/topics/providers/document-provider?authuser=115&utm_source=chatgpt.com)
+
+* [Android PdfRenderer](https://developer.android.com/reference/android/graphics/pdf/PdfRenderer?utm_source=chatgpt.com)
+
+* [Apache PDFBox](https://pdfbox.apache.org/?utm_source=chatgpt.com)
+
+* [PDFBox Android](https://github.com/tomroush/pdfbox-android?utm_source=chatgpt.com)
+
+* [ONLYOFFICE Mobile Integration](https://api.onlyoffice.com/docs/docs-api/get-started/how-it-works/mobile-integration?utm_source=chatgpt.com)
+
+* [ONLYOFFICE Commercial Licensing](https://helpcenter.onlyoffice.com/docs/installation/developer/faq?utm_source=chatgpt.com)
+
+* [Collabora Mobile Office](https://www.collaboraoffice.com/collabora-office-android-ios/?utm_source=chatgpt.com)
+
+* [Google ML Kit Document Scanner](https://android-developers.googleblog.com/2024/02/ml-kit-document-scanner-api.html?debug=true&utm_source=chatgpt.com)
+
+* [Tesseract License](https://github.com/tesseract-ocr/tesseract/blob/main/LICENSE?utm_source=chatgpt.com)
+
+### Final engineering decision
+
+Architecture approved
+
+### MindSparQ Office
+
+Build the foundation first. Integrate real engines. Preserve every document.
+
+First milestone
+
+Android Universal Reader
+
+PDF engine
+
+Native + modular adapters
+
+Office engine
+
+Commercial hybrid
+
+Storage
+
+Local-first
+
+AI
+
+Multi-provider
+
+Design
+
+Original Apple-inspired UI
+
+अबको वास्तविक पहिलो काम: Google AI Studio मा Prompt 1 राखेर आफ्नो existing project को audit गराउनुहोस्। त्यसको `PROJECT_AUDIT.md`, `ARCHITECTURE_GAP_ANALYSIS.md` र `DEPENDENCY_LICENSE_AUDIT.md` को नतिजा आएपछि मात्र Phase 1 को code implementation सुरु गर्नुपर्छ।
+
+यसरी हामी एउटा सुन्दर देखिने तर भित्र काम नगर्ने Office mockup होइन, वास्तवमै document खोल्ने, पढ्ने, सुरक्षित राख्ने र क्रमशः पूर्ण editing क्षमतामा विस्तार हुने MindSparQ Office निर्माण गर्नेछौँ।
