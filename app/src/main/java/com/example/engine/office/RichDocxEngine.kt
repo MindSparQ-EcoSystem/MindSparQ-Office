@@ -20,10 +20,215 @@ enum class ParagraphBlockStyle(val label: String, val defaultFontSp: Float) {
     BULLET("• List", 14f),
     NUMBERED("1. List", 14f),
     CHECKLIST("☑ Check", 14f),
-    QUOTE("❝ Quote", 14f)
+    QUOTE("❝ Quote", 14f),
+    CODE("</> Code", 13f)
 }
 
 enum class RichTextAlign { LEFT, CENTER, RIGHT, JUSTIFY }
+
+/**
+ * Character-range inline formatting span (`[start, end)` in [RichBlock.Paragraph.text]).
+ * Enables MS-Word 1:1 word/phrase-level formatting (Bold, Italic, Underline, Strikethrough,
+ * Subscript/Superscript, Text Color, Highlight) without affecting the rest of the paragraph.
+ */
+data class InlineSpan(
+    val start: Int,
+    val end: Int,
+    val isBold: Boolean = false,
+    val isItalic: Boolean = false,
+    val isUnderline: Boolean = false,
+    val isStrikethrough: Boolean = false,
+    val isSubscript: Boolean = false,
+    val isSuperscript: Boolean = false,
+    val textColorHex: String? = null,
+    val highlightColorHex: String? = null
+) {
+    fun hasAnyStyle(): Boolean =
+        isBold || isItalic || isUnderline || isStrikethrough ||
+            isSubscript || isSuperscript || textColorHex != null || highlightColorHex != null
+
+    fun sameStyleAs(other: InlineSpan): Boolean =
+        isBold == other.isBold &&
+            isItalic == other.isItalic &&
+            isUnderline == other.isUnderline &&
+            isStrikethrough == other.isStrikethrough &&
+            isSubscript == other.isSubscript &&
+            isSuperscript == other.isSuperscript &&
+            textColorHex == other.textColorHex &&
+            highlightColorHex == other.highlightColorHex
+}
+
+/**
+ * Pure-Kotlin range-splitting engine for [InlineSpan] lists.
+ * Guarantees non-overlapping, sorted, merged spans across arbitrary user selections and text edits.
+ */
+object InlineSpanEngine {
+
+    fun toggleStyle(
+        spans: List<InlineSpan>,
+        textLength: Int,
+        selStart: Int,
+        selEnd: Int,
+        predicate: (InlineSpan) -> Boolean,
+        mutator: (InlineSpan, Boolean) -> InlineSpan
+    ): List<InlineSpan> {
+        val a = selStart.coerceIn(0, textLength)
+        val b = selEnd.coerceIn(0, textLength)
+        if (a >= b) return spans
+
+        val segments = partition(spans, textLength, listOf(a, b))
+        val targetSegments = segments.filter { it.start >= a && it.end <= b }
+        val enable = targetSegments.isEmpty() || !targetSegments.all(predicate)
+
+        val updated = segments.map { seg ->
+            if (seg.start >= a && seg.end <= b) mutator(seg, enable) else seg
+        }
+        return normalize(updated, textLength)
+    }
+
+    fun applyStyle(
+        spans: List<InlineSpan>,
+        textLength: Int,
+        selStart: Int,
+        selEnd: Int,
+        mutator: (InlineSpan) -> InlineSpan
+    ): List<InlineSpan> {
+        val a = selStart.coerceIn(0, textLength)
+        val b = selEnd.coerceIn(0, textLength)
+        if (a >= b) return spans
+
+        val segments = partition(spans, textLength, listOf(a, b))
+        val updated = segments.map { seg ->
+            if (seg.start >= a && seg.end <= b) mutator(seg) else seg
+        }
+        return normalize(updated, textLength)
+    }
+
+    fun clearRange(
+        spans: List<InlineSpan>,
+        textLength: Int,
+        selStart: Int,
+        selEnd: Int
+    ): List<InlineSpan> = applyStyle(spans, textLength, selStart, selEnd) { seg ->
+        InlineSpan(start = seg.start, end = seg.end)
+    }
+
+    fun isRangeStyled(
+        spans: List<InlineSpan>,
+        textLength: Int,
+        selStart: Int,
+        selEnd: Int,
+        predicate: (InlineSpan) -> Boolean
+    ): Boolean {
+        val a = selStart.coerceIn(0, textLength)
+        val b = selEnd.coerceIn(0, textLength)
+        if (a >= b) return false
+        val segments = partition(spans, textLength, listOf(a, b))
+            .filter { it.start >= a && it.end <= b }
+        return segments.isNotEmpty() && segments.all(predicate)
+    }
+
+    /**
+     * Keeps inline spans anchored to their exact words when characters are inserted or deleted.
+     */
+    fun adjustForTextEdit(
+        spans: List<InlineSpan>,
+        oldText: String,
+        newText: String
+    ): List<InlineSpan> {
+        if (spans.isEmpty() || oldText == newText) return spans
+        if (newText.isEmpty()) return emptyList()
+
+        var prefix = 0
+        val minLen = minOf(oldText.length, newText.length)
+        while (prefix < minLen && oldText[prefix] == newText[prefix]) {
+            prefix++
+        }
+        var suffix = 0
+        while (
+            suffix < (minLen - prefix) &&
+            oldText[oldText.length - 1 - suffix] == newText[newText.length - 1 - suffix]
+        ) {
+            suffix++
+        }
+
+        val editStart = prefix
+        val oldEditEnd = oldText.length - suffix
+        val delta = newText.length - oldText.length
+
+        val adjusted = spans.mapNotNull { span ->
+            val newStart = when {
+                span.start <= editStart -> span.start
+                span.start >= oldEditEnd -> span.start + delta
+                else -> editStart
+            }.coerceIn(0, newText.length)
+
+            val newEnd = when {
+                span.end < editStart -> span.end
+                span.end >= oldEditEnd -> span.end + delta
+                else -> editStart
+            }.coerceIn(0, newText.length)
+
+            if (newStart < newEnd) span.copy(start = newStart, end = newEnd) else null
+        }
+        return normalize(adjusted, newText.length)
+    }
+
+    /**
+     * Partitions `[0, textLength)` into contiguous non-overlapping segments covering every character.
+     */
+    fun partition(
+        spans: List<InlineSpan>,
+        textLength: Int,
+        extraCutPoints: List<Int> = emptyList()
+    ): List<InlineSpan> {
+        if (textLength <= 0) return emptyList()
+        val cuts = sortedSetOf(0, textLength)
+        extraCutPoints.forEach { cuts.add(it.coerceIn(0, textLength)) }
+        spans.forEach { s ->
+            val st = s.start.coerceIn(0, textLength)
+            val en = s.end.coerceIn(0, textLength)
+            if (st < en) {
+                cuts.add(st)
+                cuts.add(en)
+            }
+        }
+        val points = cuts.toList()
+        val result = ArrayList<InlineSpan>(points.size)
+        for (i in 0 until points.size - 1) {
+            val s = points[i]
+            val e = points[i + 1]
+            if (s >= e) continue
+            val covering = spans.lastOrNull { it.start <= s && it.end >= e }
+            result.add(
+                covering?.copy(start = s, end = e) ?: InlineSpan(start = s, end = e)
+            )
+        }
+        return result
+    }
+
+    fun normalize(spans: List<InlineSpan>, textLength: Int): List<InlineSpan> {
+        val cleaned = spans
+            .mapNotNull { s ->
+                val st = s.start.coerceIn(0, textLength)
+                val en = s.end.coerceIn(0, textLength)
+                if (st < en && s.hasAnyStyle()) s.copy(start = st, end = en) else null
+            }
+            .sortedWith(compareBy<InlineSpan> { it.start }.thenBy { it.end })
+        if (cleaned.isEmpty()) return emptyList()
+
+        val merged = mutableListOf<InlineSpan>()
+        for (span in cleaned) {
+            val prev = merged.lastOrNull()
+            if (prev != null && prev.end == span.start && prev.sameStyleAs(span)) {
+                merged[merged.lastIndex] = prev.copy(end = span.end)
+            } else {
+                merged.add(span)
+            }
+        }
+        return merged
+    }
+}
 
 sealed interface RichBlock {
     val id: String
@@ -42,10 +247,16 @@ sealed interface RichBlock {
         val isUnderline: Boolean = false,
         val isStrikethrough: Boolean = false,
         val fontSizeSp: Float = style.defaultFontSp,
+        val fontFamilyName: String? = if (style == ParagraphBlockStyle.CODE) "Monospace" else null,
         val textColorHex: String? = null,
         val highlightColorHex: String? = null,
         val alignment: RichTextAlign = RichTextAlign.LEFT,
-        val isChecked: Boolean = false
+        val isChecked: Boolean = false,
+        val spans: List<InlineSpan> = emptyList()
+    ) : RichBlock
+
+    data class Divider(
+        override val id: String = UUID.randomUUID().toString()
     ) : RichBlock
 
     data class Table(
@@ -87,10 +298,13 @@ data class RichDocumentModel(
                         ParagraphBlockStyle.NUMBERED -> "${idx + 1}. "
                         ParagraphBlockStyle.CHECKLIST -> if (block.isChecked) "[x] " else "[ ] "
                         ParagraphBlockStyle.QUOTE -> "> "
+                        ParagraphBlockStyle.CODE -> "```\n"
                         ParagraphBlockStyle.BODY -> ""
                     }
                     append(prefix).append(block.text)
+                    if (block.style == ParagraphBlockStyle.CODE) append("\n```")
                 }
+                is RichBlock.Divider -> append("---")
                 is RichBlock.Table -> {
                     block.rows.forEach { row ->
                         append(row.joinToString(" | ")).append("\n")
@@ -181,49 +395,155 @@ object RichDocxEngine {
     fun fromPlainOrMarkdown(title: String, rawText: String): RichDocumentModel {
         val lines = rawText.replace("\r\n", "\n").split('\n')
         val blocks = mutableListOf<RichBlock>()
-        for (rawLine in lines) {
+        var i = 0
+        var activeAlign = RichTextAlign.LEFT
+        while (i < lines.size) {
+            val rawLine = lines[i]
             val trimmed = rawLine.trim()
-            if (trimmed.isEmpty()) continue
-            when {
-                trimmed.startsWith("### ") -> blocks.add(
-                    RichBlock.Paragraph(text = trimmed.removePrefix("### "), style = ParagraphBlockStyle.HEADING_3)
-                )
-                trimmed.startsWith("## ") -> blocks.add(
-                    RichBlock.Paragraph(text = trimmed.removePrefix("## "), style = ParagraphBlockStyle.HEADING_2)
-                )
-                trimmed.startsWith("# ") -> blocks.add(
-                    RichBlock.Paragraph(text = trimmed.removePrefix("# "), style = ParagraphBlockStyle.HEADING_1)
-                )
-                trimmed.startsWith("- [x] ", ignoreCase = true) || trimmed.startsWith("[x] ", ignoreCase = true) -> blocks.add(
-                    RichBlock.Paragraph(
-                        text = trimmed.substringAfter("] ").trim(),
-                        style = ParagraphBlockStyle.CHECKLIST,
-                        isChecked = true
-                    )
-                )
-                trimmed.startsWith("- [ ] ") || trimmed.startsWith("[ ] ") -> blocks.add(
-                    RichBlock.Paragraph(
-                        text = trimmed.substringAfter("] ").trim(),
-                        style = ParagraphBlockStyle.CHECKLIST,
-                        isChecked = false
-                    )
-                )
-                trimmed.startsWith("- ") || trimmed.startsWith("• ") || trimmed.startsWith("* ") -> blocks.add(
-                    RichBlock.Paragraph(text = trimmed.drop(2).trim(), style = ParagraphBlockStyle.BULLET)
-                )
-                Regex("^\\d+\\.\\s+.*").matches(trimmed) -> blocks.add(
-                    RichBlock.Paragraph(text = trimmed.replaceFirst(Regex("^\\d+\\.\\s+"), ""), style = ParagraphBlockStyle.NUMBERED)
-                )
-                trimmed.startsWith("> ") -> blocks.add(
-                    RichBlock.Paragraph(text = trimmed.removePrefix("> ").trim(), style = ParagraphBlockStyle.QUOTE)
-                )
-                else -> blocks.add(RichBlock.Paragraph(text = rawLine))
+            if (trimmed.isEmpty()) {
+                i++
+                continue
             }
+
+            // Track HTML alignment containers (<div align="center">, <center>, <p align="right">)
+            val lower = trimmed.lowercase()
+            if (lower == "<center>" || lower.matches(Regex("^<(?:div|p)\\s+align=[\"']center[\"']>$"))) {
+                activeAlign = RichTextAlign.CENTER
+                i++
+                continue
+            }
+            if (lower.matches(Regex("^<(?:div|p)\\s+align=[\"']right[\"']>$"))) {
+                activeAlign = RichTextAlign.RIGHT
+                i++
+                continue
+            }
+            if (lower in setOf("</center>", "</div>", "</p>")) {
+                activeAlign = RichTextAlign.LEFT
+                i++
+                continue
+            }
+
+            // Single-line aligned HTML tags: <center>Text</center> or <p align="center">Text</p>
+            val inlineCenter = Regex("^<(?:center|(?:div|p)\\s+align=[\"']center[\"'])>(.*)</(?:center|div|p)>$", RegexOption.IGNORE_CASE).find(trimmed)
+            if (inlineCenter != null) {
+                val inner = inlineCenter.groupValues[1].trim()
+                blocks.add(parseMarkdownParagraphLine(inner, RichTextAlign.CENTER))
+                i++
+                continue
+            }
+            val inlineRight = Regex("^<(?:div|p)\\s+align=[\"']right[\"']>(.*)</(?:div|p)>$", RegexOption.IGNORE_CASE).find(trimmed)
+            if (inlineRight != null) {
+                val inner = inlineRight.groupValues[1].trim()
+                blocks.add(parseMarkdownParagraphLine(inner, RichTextAlign.RIGHT))
+                i++
+                continue
+            }
+
+            // Fenced code blocks ```
+            if (trimmed.startsWith("```")) {
+                val codeLines = mutableListOf<String>()
+                i++
+                while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                    codeLines.add(lines[i])
+                    i++
+                }
+                if (i < lines.size) i++ // consume closing ```
+                blocks.add(
+                    RichBlock.Paragraph(
+                        text = codeLines.joinToString("\n"),
+                        style = ParagraphBlockStyle.CODE,
+                        fontFamilyName = "Monospace"
+                    )
+                )
+                continue
+            }
+
+            // Horizontal rules --- / *** / ___
+            if (trimmed.matches(Regex("^([-*_])\\1{2,}$"))) {
+                blocks.add(RichBlock.Divider())
+                i++
+                continue
+            }
+
+            // Markdown Tables (| A | B | followed by |---|---|)
+            if (trimmed.startsWith("|") && trimmed.endsWith("|") && i + 1 < lines.size &&
+                lines[i + 1].trim().matches(Regex("^\\|?[\\s:\\-|]+\\|?$")) && lines[i + 1].contains("-")
+            ) {
+                val tableRows = mutableListOf<List<String>>()
+                fun splitMdRow(rowStr: String): List<String> = rowStr
+                    .trim()
+                    .removePrefix("|")
+                    .removeSuffix("|")
+                    .split('|')
+                    .map { it.trim() }
+                tableRows.add(splitMdRow(trimmed))
+                i += 2 // skip header + separator
+                while (i < lines.size && lines[i].trim().startsWith("|")) {
+                    tableRows.add(splitMdRow(lines[i]))
+                    i++
+                }
+                val cols = tableRows.maxOf { it.size }.coerceAtLeast(1)
+                val normalized = tableRows.map { r -> if (r.size < cols) r + List(cols - r.size) { "" } else r }
+                blocks.add(RichBlock.Table(rows = normalized))
+                continue
+            }
+
+            blocks.add(parseMarkdownParagraphLine(rawLine, activeAlign))
+            i++
         }
         return RichDocumentModel(
             title = title,
             blocks = blocks.ifEmpty { listOf(RichBlock.Paragraph(text = "")) }
         )
+    }
+
+    private fun parseMarkdownParagraphLine(rawLine: String, align: RichTextAlign): RichBlock.Paragraph {
+        val trimmed = rawLine.trim()
+        return when {
+            trimmed.startsWith("### ") -> RichBlock.Paragraph(
+                text = trimmed.removePrefix("### "),
+                style = ParagraphBlockStyle.HEADING_3,
+                alignment = align
+            )
+            trimmed.startsWith("## ") -> RichBlock.Paragraph(
+                text = trimmed.removePrefix("## "),
+                style = ParagraphBlockStyle.HEADING_2,
+                alignment = align
+            )
+            trimmed.startsWith("# ") -> RichBlock.Paragraph(
+                text = trimmed.removePrefix("# "),
+                style = ParagraphBlockStyle.HEADING_1,
+                alignment = align
+            )
+            trimmed.startsWith("- [x] ", ignoreCase = true) || trimmed.startsWith("[x] ", ignoreCase = true) -> RichBlock.Paragraph(
+                text = trimmed.substringAfter("] ").trim(),
+                style = ParagraphBlockStyle.CHECKLIST,
+                isChecked = true,
+                alignment = align
+            )
+            trimmed.startsWith("- [ ] ") || trimmed.startsWith("[ ] ") -> RichBlock.Paragraph(
+                text = trimmed.substringAfter("] ").trim(),
+                style = ParagraphBlockStyle.CHECKLIST,
+                isChecked = false,
+                alignment = align
+            )
+            trimmed.startsWith("- ") || trimmed.startsWith("• ") || trimmed.startsWith("* ") -> RichBlock.Paragraph(
+                text = trimmed.drop(2).trim(),
+                style = ParagraphBlockStyle.BULLET,
+                alignment = align
+            )
+            Regex("^\\d+\\.\\s+.*").matches(trimmed) -> RichBlock.Paragraph(
+                text = trimmed.replaceFirst(Regex("^\\d+\\.\\s+"), ""),
+                style = ParagraphBlockStyle.NUMBERED,
+                alignment = align
+            )
+            trimmed.startsWith("> ") -> RichBlock.Paragraph(
+                text = trimmed.removePrefix("> ").trim(),
+                style = ParagraphBlockStyle.QUOTE,
+                alignment = align
+            )
+            else -> RichBlock.Paragraph(text = rawLine.trimEnd(), alignment = align)
+        }
     }
 
     /**
@@ -260,25 +580,87 @@ object RichDocxEngine {
                             ParagraphBlockStyle.QUOTE -> "❝ "
                             else -> ""
                         }
-                        val fullText = prefix + block.text
                         val halfPts = (block.fontSizeSp * 2f).toInt().coerceIn(16, 96)
 
-                        append("<w:r><w:rPr>")
-                        if (block.isBold) append("<w:b/>")
-                        if (block.isItalic) append("<w:i/>")
-                        if (block.isUnderline) append("""<w:u w:val="single"/>""")
-                        if (block.isStrikethrough) append("<w:strike/>")
-                        append("""<w:sz w:val="$halfPts"/><w:szCs w:val="$halfPts"/>""")
-                        block.textColorHex?.removePrefix("#")?.takeIf { it.length == 6 }?.let { hex ->
-                            append("""<w:color w:val="$hex"/>""")
+                        fun appendRun(
+                            runText: String,
+                            bold: Boolean,
+                            italic: Boolean,
+                            underline: Boolean,
+                            strike: Boolean,
+                            subscript: Boolean,
+                            superscript: Boolean,
+                            colorHex: String?,
+                            hlHex: String?
+                        ) {
+                            if (runText.isEmpty()) return
+                            append("<w:r><w:rPr>")
+                            block.fontFamilyName?.takeIf { it.isNotBlank() }?.let { font ->
+                                val escaped = escapeXml(font)
+                                append("""<w:rFonts w:ascii="$escaped" w:hAnsi="$escaped"/>""")
+                            }
+                            if (bold) append("<w:b/>")
+                            if (italic) append("<w:i/>")
+                            if (underline) append("""<w:u w:val="single"/>""")
+                            if (strike) append("<w:strike/>")
+                            if (superscript) append("""<w:vertAlign w:val="superscript"/>""")
+                            else if (subscript) append("""<w:vertAlign w:val="subscript"/>""")
+                            append("""<w:sz w:val="$halfPts"/><w:szCs w:val="$halfPts"/>""")
+                            colorHex?.removePrefix("#")?.takeIf { it.length == 6 }?.let { hex ->
+                                append("""<w:color w:val="$hex"/>""")
+                            }
+                            hlHex?.let { hl ->
+                                val wordHl = mapHexToWordHighlight(hl)
+                                if (wordHl != null) append("""<w:highlight w:val="$wordHl"/>""")
+                            }
+                            append("</w:rPr>")
+                            append("""<w:t xml:space="preserve">${escapeXml(runText)}</w:t>""")
+                            append("</w:r>")
                         }
-                        block.highlightColorHex?.let { hl ->
-                            val wordHl = mapHexToWordHighlight(hl)
-                            if (wordHl != null) append("""<w:highlight w:val="$wordHl"/>""")
+
+                        if (prefix.isNotEmpty()) {
+                            appendRun(
+                                runText = prefix,
+                                bold = block.isBold,
+                                italic = block.isItalic,
+                                underline = false,
+                                strike = false,
+                                subscript = false,
+                                superscript = false,
+                                colorHex = block.textColorHex,
+                                hlHex = null
+                            )
                         }
-                        append("</w:rPr>")
-                        append("""<w:t xml:space="preserve">${escapeXml(fullText)}</w:t>""")
-                        append("</w:r></w:p>")
+
+                        if (block.spans.isEmpty() || block.text.isEmpty()) {
+                            appendRun(
+                                runText = block.text,
+                                bold = block.isBold,
+                                italic = block.isItalic,
+                                underline = block.isUnderline,
+                                strike = block.isStrikethrough,
+                                subscript = false,
+                                superscript = false,
+                                colorHex = block.textColorHex,
+                                hlHex = block.highlightColorHex
+                            )
+                        } else {
+                            val segments = InlineSpanEngine.partition(block.spans, block.text.length)
+                            segments.forEach { seg ->
+                                appendRun(
+                                    runText = block.text.substring(seg.start, seg.end),
+                                    bold = block.isBold || seg.isBold,
+                                    italic = block.isItalic || seg.isItalic,
+                                    underline = block.isUnderline || seg.isUnderline,
+                                    strike = block.isStrikethrough || seg.isStrikethrough,
+                                    subscript = seg.isSubscript,
+                                    superscript = seg.isSuperscript,
+                                    colorHex = seg.textColorHex ?: block.textColorHex,
+                                    hlHex = seg.highlightColorHex ?: block.highlightColorHex
+                                )
+                            }
+                        }
+                        append("</w:p>")
                     }
 
                     is RichBlock.Table -> {
@@ -300,6 +682,10 @@ object RichDocxEngine {
                             append("</w:tr>")
                         }
                         append("</w:tbl>")
+                    }
+
+                    is RichBlock.Divider -> {
+                        append("""<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="CBD5E1"/></w:pBdr></w:pPr></w:p>""")
                     }
 
                     is RichBlock.ImageBlock -> {
@@ -382,13 +768,22 @@ object RichDocxEngine {
         val paraText = StringBuilder()
         var paraStyle = ParagraphBlockStyle.BODY
         var paraAlign = RichTextAlign.LEFT
-        var hasBold = false
-        var hasItalic = false
-        var hasUnderline = false
-        var hasStrike = false
         var fontSizeSp: Float? = null
-        var textColorHex: String? = null
-        var highlightHex: String? = null
+        var fontFamilyName: String? = null
+        val paraSpans = mutableListOf<InlineSpan>()
+
+        // Per-run `<w:r>` state so mixed formatting inside a single sentence is preserved 1:1
+        var inRun = false
+        var runStartOffset = 0
+        var runBold = false
+        var runItalic = false
+        var runUnderline = false
+        var runStrike = false
+        var runSubscript = false
+        var runSuperscript = false
+        var runColorHex: String? = null
+        var runHighlightHex: String? = null
+
         var inT = false
         val pendingImages = mutableListOf<String>()
 
@@ -406,16 +801,24 @@ object RichDocxEngine {
                         "p" -> if (!inTable) {
                             inPara = true
                             paraText.clear()
+                            paraSpans.clear()
                             paraStyle = ParagraphBlockStyle.BODY
                             paraAlign = RichTextAlign.LEFT
-                            hasBold = false
-                            hasItalic = false
-                            hasUnderline = false
-                            hasStrike = false
                             fontSizeSp = null
-                            textColorHex = null
-                            highlightHex = null
+                            fontFamilyName = null
                             pendingImages.clear()
+                        }
+                        "r" -> if (inPara && !inTable) {
+                            inRun = true
+                            runStartOffset = paraText.length
+                            runBold = false
+                            runItalic = false
+                            runUnderline = false
+                            runStrike = false
+                            runSubscript = false
+                            runSuperscript = false
+                            runColorHex = null
+                            runHighlightHex = null
                         }
                         "pStyle" -> if (inPara) {
                             val v = parser.getAttributeValue(null, "val").orEmpty().lowercase()
@@ -440,22 +843,34 @@ object RichDocxEngine {
                                 else -> RichTextAlign.LEFT
                             }
                         }
-                        "b" -> if (inPara && parser.getAttributeValue(null, "val") != "0") hasBold = true
-                        "i" -> if (inPara && parser.getAttributeValue(null, "val") != "0") hasItalic = true
-                        "u" -> if (inPara && parser.getAttributeValue(null, "val") != "none") hasUnderline = true
-                        "strike" -> if (inPara && parser.getAttributeValue(null, "val") != "0") hasStrike = true
+                        "b" -> if (inRun && parser.getAttributeValue(null, "val") != "0") runBold = true
+                        "i" -> if (inRun && parser.getAttributeValue(null, "val") != "0") runItalic = true
+                        "u" -> if (inRun && parser.getAttributeValue(null, "val") != "none") runUnderline = true
+                        "strike" -> if (inRun && parser.getAttributeValue(null, "val") != "0") runStrike = true
+                        "vertAlign" -> if (inRun) {
+                            when (parser.getAttributeValue(null, "val").orEmpty().lowercase()) {
+                                "subscript" -> runSubscript = true
+                                "superscript" -> runSuperscript = true
+                            }
+                        }
+                        "rFonts" -> if (inPara && fontFamilyName == null) {
+                            val f = parser.getAttributeValue(null, "ascii")
+                                ?: parser.getAttributeValue(null, "hAnsi")
+                                ?: parser.getAttributeValue(null, "cs")
+                            if (!f.isNullOrBlank()) fontFamilyName = f
+                        }
                         "sz" -> if (inPara) {
                             val halfPts = parser.getAttributeValue(null, "val")?.toFloatOrNull()
                             if (halfPts != null && halfPts > 0f) fontSizeSp = (halfPts / 2f).coerceIn(10f, 36f)
                         }
-                        "color" -> if (inPara) {
+                        "color" -> if (inRun) {
                             val c = parser.getAttributeValue(null, "val").orEmpty()
                             if (c.length == 6 && c.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
-                                textColorHex = "#$c"
+                                runColorHex = "#$c"
                             }
                         }
-                        "highlight" -> if (inPara) {
-                            highlightHex = mapWordHighlightToHex(parser.getAttributeValue(null, "val").orEmpty())
+                        "highlight" -> if (inRun) {
+                            runHighlightHex = mapWordHighlightToHex(parser.getAttributeValue(null, "val").orEmpty())
                         }
                         "blip" -> if (inPara) {
                             for (a in 0 until parser.attributeCount) {
@@ -483,6 +898,25 @@ object RichDocxEngine {
                 XmlPullParser.END_TAG -> {
                     when (parser.name) {
                         "t" -> inT = false
+                        "r" -> if (inRun) {
+                            val runEndOffset = paraText.length
+                            if (runEndOffset > runStartOffset) {
+                                val span = InlineSpan(
+                                    start = runStartOffset,
+                                    end = runEndOffset,
+                                    isBold = runBold,
+                                    isItalic = runItalic,
+                                    isUnderline = runUnderline,
+                                    isStrikethrough = runStrike,
+                                    isSubscript = runSubscript,
+                                    isSuperscript = runSuperscript,
+                                    textColorHex = runColorHex,
+                                    highlightColorHex = runHighlightHex
+                                )
+                                if (span.hasAnyStyle()) paraSpans.add(span)
+                            }
+                            inRun = false
+                        }
                         "tc" -> if (inCell) {
                             currentRow.add(cellText.toString().trim())
                             inCell = false
@@ -504,22 +938,28 @@ object RichDocxEngine {
                             val text = paraText.toString().trimEnd()
                             if (text.isNotBlank()) {
                                 val resolvedSize = fontSizeSp ?: paraStyle.defaultFontSp
+                                val normalizedSpans = InlineSpanEngine.normalize(paraSpans, text.length)
+                                val singleFullSpan = normalizedSpans.singleOrNull()?.takeIf {
+                                    it.start == 0 && it.end == text.length && !it.isSubscript && !it.isSuperscript
+                                }
                                 blocks.add(
                                     RichBlock.Paragraph(
                                         text = text,
                                         style = paraStyle,
-                                        isBold = hasBold || paraStyle in setOf(
+                                        isBold = (singleFullSpan?.isBold == true) || paraStyle in setOf(
                                             ParagraphBlockStyle.TITLE,
                                             ParagraphBlockStyle.HEADING_1,
                                             ParagraphBlockStyle.HEADING_2
                                         ),
-                                        isItalic = hasItalic || paraStyle == ParagraphBlockStyle.QUOTE,
-                                        isUnderline = hasUnderline,
-                                        isStrikethrough = hasStrike,
+                                        isItalic = (singleFullSpan?.isItalic == true) || paraStyle == ParagraphBlockStyle.QUOTE,
+                                        isUnderline = singleFullSpan?.isUnderline == true,
+                                        isStrikethrough = singleFullSpan?.isStrikethrough == true,
                                         fontSizeSp = resolvedSize,
-                                        textColorHex = textColorHex,
-                                        highlightColorHex = highlightHex,
-                                        alignment = paraAlign
+                                        fontFamilyName = fontFamilyName,
+                                        textColorHex = singleFullSpan?.textColorHex,
+                                        highlightColorHex = singleFullSpan?.highlightColorHex,
+                                        alignment = paraAlign,
+                                        spans = if (singleFullSpan != null) emptyList() else normalizedSpans
                                     )
                                 )
                             }

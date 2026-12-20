@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.net.Uri
+import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
@@ -92,6 +94,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.core.model.DocumentCategory
 import com.example.core.model.DocumentFormat
@@ -242,6 +245,7 @@ fun DocumentInspectorScreen(
                 var editableText by remember(state.document.id) { mutableStateOf(state.textContent) }
                 var undoStack by remember(state.document.id) { mutableStateOf(listOf<String>()) }
                 var isEditMode by remember(state.document.id) { mutableStateOf(false) }
+                var showHtmlPreview by remember(state.document.id) { mutableStateOf(state.document.format == DocumentFormat.HTML) }
                 var showFindReplace by remember { mutableStateOf(false) }
                 var findQuery by remember { mutableStateOf("") }
                 var replaceText by remember { mutableStateOf("") }
@@ -426,6 +430,26 @@ fun DocumentInspectorScreen(
                                     .testTag("doc_editor_textfield")
                             )
                         }
+                    } else if (state.document.format == DocumentFormat.HTML && showHtmlPreview) {
+                        // Strictly sandboxed HTML Preview (JavaScript, file access & content access disabled)
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    settings.javaScriptEnabled = false
+                                    settings.allowFileAccess = false
+                                    settings.allowContentAccess = false
+                                    settings.domStorageEnabled = false
+                                    settings.loadsImagesAutomatically = false
+                                    loadDataWithBaseURL(null, editableText, "text/html", "utf-8", null)
+                                }
+                            },
+                            update = { webView ->
+                                webView.loadDataWithBaseURL(null, editableText, "text/html", "utf-8", null)
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = 86.dp, bottom = 94.dp)
+                        )
                     } else {
                         SelectionContainer {
                             Text(
@@ -520,6 +544,17 @@ fun DocumentInspectorScreen(
                                         modifier = Modifier.testTag("doc_enter_edit_button")
                                     ) {
                                         Icon(Icons.Filled.Edit, contentDescription = "Edit document", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    if (state.document.format == DocumentFormat.HTML) {
+                                        IconButton(
+                                            onClick = { showHtmlPreview = !showHtmlPreview }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Language,
+                                                contentDescription = if (showHtmlPreview) "View HTML Source" else "Sandboxed HTML Preview",
+                                                tint = if (showHtmlPreview) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     }
                                     IconButton(
                                         onClick = {

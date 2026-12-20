@@ -152,9 +152,61 @@ object SpssSavReader {
         val sheets = mutableListOf<WorksheetModel>()
         if (dataRows.size > 1) {
             sheets.add(WorksheetModel("Data", dataRows))
+            val statsRows = buildDescriptiveStatsSheet(variables, dataRows)
+            if (statsRows.size > 1) {
+                sheets.add(WorksheetModel("Summary Stats", statsRows))
+            }
         }
         sheets.add(WorksheetModel("Variables", varRows))
         return WorkbookModel(sheets)
+    }
+
+    /**
+     * Computes APA-ready Descriptive Statistics (Valid N, Missing, Mean, SD, Min, Max)
+     * for every numeric SPSS variable in the dataset.
+     */
+    private fun buildDescriptiveStatsSheet(
+        variables: List<SavVariable>,
+        dataRows: List<List<String>>
+    ): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        rows.add(listOf("Variable", "Label", "Valid N", "Missing", "Mean", "SD", "Min", "Max"))
+        val totalCases = (dataRows.size - 1).coerceAtLeast(0)
+        if (totalCases == 0) return rows
+
+        variables.forEachIndexed { colIdx, variable ->
+            if (variable.width != 0) return@forEachIndexed // Numeric variables only
+            val values = ArrayList<Double>(totalCases)
+            var missing = 0
+            for (r in 1 until dataRows.size) {
+                val cell = dataRows[r].getOrNull(colIdx)?.trim().orEmpty()
+                val num = cell.toDoubleOrNull()
+                if (num != null && num.isFinite()) values.add(num) else missing++
+            }
+            if (values.isEmpty()) {
+                rows.add(listOf(variable.name, variable.label, "0", missing.toString(), "-", "-", "-", "-"))
+            } else {
+                val n = values.size
+                val mean = values.sum() / n
+                val variance = if (n > 1) values.sumOf { (it - mean) * (it - mean) } / (n - 1) else 0.0
+                val sd = kotlin.math.sqrt(variance)
+                val minVal = values.min()
+                val maxVal = values.max()
+                rows.add(
+                    listOf(
+                        variable.name,
+                        variable.label,
+                        n.toString(),
+                        missing.toString(),
+                        formatDouble(mean),
+                        formatDouble(sd),
+                        formatDouble(minVal),
+                        formatDouble(maxVal)
+                    )
+                )
+            }
+        }
+        return rows
     }
 
     private fun readUncompressedCases(
