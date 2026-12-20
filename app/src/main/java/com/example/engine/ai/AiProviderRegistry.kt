@@ -2,11 +2,14 @@ package com.example.engine.ai
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import com.example.core.security.AndroidKeystoreSecretCrypto
+import com.example.core.security.KeystoreUnavailableException
+import com.example.core.security.SecretCryptoEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,12 +25,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.security.KeyStore
 import java.util.concurrent.TimeUnit
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 private const val TAG = "AiProviderRegistry"
 private const val PREFS_NAME = "mindsparq_ai_provider_vault"
@@ -46,7 +44,10 @@ private const val KEY_OR_FREE_ONLY = "or_free_only"
  * Hardware-backed Android Keystore AES-256-GCM encrypted API Key Vault +
  * Live Validation & Daily Model Catalog Updater for Gemini API and OpenRouter Free Open-Source Models.
  */
-class AiProviderRegistry(context: Context) {
+class AiProviderRegistry(
+    context: Context,
+    private val cryptoEngine: SecretCryptoEngine = AndroidKeystoreSecretCrypto(KEYSTORE_ALIAS)
+) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -61,8 +62,8 @@ class AiProviderRegistry(context: Context) {
     val state: StateFlow<AiProviderHubState> = _state.asStateFlow()
 
     private fun loadInitialState(): AiProviderHubState {
-        val geminiKey = decryptSecret(prefs.getString(KEY_GEMINI_ENC, null))
-        val orKey = decryptSecret(prefs.getString(KEY_OPENROUTER_ENC, null))
+        val geminiKey = readAndMigrateSecret(KEY_GEMINI_ENC)
+        val orKey = readAndMigrateSecret(KEY_OPENROUTER_ENC)
         val activeProvider = runCatching {
             AiProviderType.valueOf(prefs.getString(KEY_ACTIVE_PROVIDER, AiProviderType.FIREBASE_AI_LOGIC.name)!!)
         }.getOrDefault(AiProviderType.FIREBASE_AI_LOGIC)
@@ -104,7 +105,7 @@ class AiProviderRegistry(context: Context) {
         val current = _state.value
         val nextModel = when (provider) {
             AiProviderType.FIREBASE_AI_LOGIC -> "gemini-4-hydrogen"
-            AiProviderType.GEMINI_API -> current.geminiModels.firstOrNull()?.id ?: "gemini-2.5-flash"
+            AiProviderType.GEMINI_API -> current.geminiModels.firstOrNull()?.id ?: "gemini-4-hydrogen"
             AiProviderType.OPENROUTER_API -> current.visibleOpenRouterModels.firstOrNull()?.id
                 ?: current.openRouterModels.firstOrNull()?.id
                 ?: "deepseek/deepseek-r1:free"
@@ -199,7 +200,7 @@ class AiProviderRegistry(context: Context) {
             val models = fetchLiveGeminiModels(cleanKey)
             val encrypted = encryptSecret(cleanKey)
             val now = System.currentTimeMillis()
-            val selectedModel = models.firstOrNull()?.id ?: "gemini-2.5-flash"
+            val selectedModel = models.firstOrNull()?.id ?: "gemini-4-hydrogen"
 
             prefs.edit()
                 .putString(KEY_GEMINI_ENC, encrypted)
@@ -362,7 +363,8 @@ class AiProviderRegistry(context: Context) {
     }
 
     /**
-     * Executes text chat against the user's selected Custom Gemini API Key OR OpenRouter API Key.
+     * Executes genuine token-by-token SSE streaming chat against the user's selected
+     * Custom Gemini API Key OR OpenRouter API Key (AI-001).
      */
     fun streamExternalPrompt(
         provider: AiProviderType,
@@ -374,14 +376,18 @@ class AiProviderRegistry(context: Context) {
             AiProviderType.GEMINI_API -> {
                 val key = decryptSecret(prefs.getString(KEY_GEMINI_ENC, null))
                 require(key.isNotBlank()) { "Gemini API key not configured in Settings." }
-                val text = executeGeminiRest(key, modelId, prompt, systemInstruction, imageBitmap = null)
-                emit(text)
+                streamGeminiRestSse(key, modelId, prompt, systemInstruction, imageBitmap = null) { delta ->
+                    currentCoroutineContext().ensureActive()
+                    emit(delta)
+                }
             }
             AiProviderType.OPENROUTER_API -> {
                 val key = decryptSecret(prefs.getString(KEY_OPENROUTER_ENC, null))
                 require(key.isNotBlank()) { "OpenRouter API key not configured in Settings." }
-                val text = executeOpenRouterChat(key, modelId, prompt, systemInstruction)
-                emit(text)
+                streamOpenRouterChatSse(key, modelId, prompt, systemInstruction) { delta ->
+                    currentCoroutineContext().ensureActive()
+                    emit(delta)
+                }
             }
             AiProviderType.FIREBASE_AI_LOGIC -> {
                 throw IllegalStateException("Built-in Firebase AI Logic should be executed by MindSparqAiEngine.")
@@ -400,7 +406,10 @@ class AiProviderRegistry(context: Context) {
             AiProviderType.GEMINI_API -> {
                 val key = decryptSecret(prefs.getString(KEY_GEMINI_ENC, null))
                 require(key.isNotBlank()) { "Gemini API key not configured." }
-                emit(executeGeminiRest(key, modelId, prompt, systemInstruction, imageBitmap = bitmap))
+                streamGeminiRestSse(key, modelId, prompt, systemInstruction, imageBitmap = bitmap) { delta ->
+                    currentCoroutineContext().ensureActive()
+                    emit(delta)
+                }
             }
             else -> throw IllegalStateException("Vision routed via built-in Gemini Vision.")
         }
@@ -409,8 +418,12 @@ class AiProviderRegistry(context: Context) {
     // --- Live HTTP API Calls ---
 
     private fun fetchLiveGeminiModels(apiKey: String): List<RemoteAiModel> {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey&pageSize=100"
-        val request = Request.Builder().url(url).get().build()
+        val url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
+        val request = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey)
+            .get()
+            .build()
         httpClient.newCall(request).execute().use { response ->
             val bodyStr = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
@@ -526,13 +539,14 @@ class AiProviderRegistry(context: Context) {
         }
     }
 
-    private fun executeGeminiRest(
+    private suspend fun streamGeminiRestSse(
         apiKey: String,
         modelId: String,
         prompt: String,
         systemInstruction: String,
-        imageBitmap: Bitmap?
-    ): String {
+        imageBitmap: Bitmap?,
+        onDelta: suspend (String) -> Unit
+    ) {
         val parts = JSONArray()
         if (imageBitmap != null) {
             val baos = ByteArrayOutputStream()
@@ -555,120 +569,118 @@ class AiProviderRegistry(context: Context) {
             put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse"
         val request = Request.Builder()
             .url(url)
+            .header("x-goog-api-key", apiKey)
+            .header("Accept", "text/event-stream")
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
         httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                val bodyStr = response.body?.string().orEmpty()
                 throw IllegalStateException(parseErrorMessage(bodyStr) ?: "Gemini API HTTP ${response.code}")
             }
-            val root = JSONObject(bodyStr)
-            val candidates = root.optJSONArray("candidates")
-            val first = candidates?.optJSONObject(0)
-            val contentParts = first?.optJSONObject("content")?.optJSONArray("parts")
-            val sb = StringBuilder()
-            if (contentParts != null) {
-                for (i in 0 until contentParts.length()) {
-                    sb.append(contentParts.optJSONObject(i)?.optString("text").orEmpty())
-                }
+            val body = response.body ?: throw IllegalStateException("Empty Gemini streaming response.")
+            val emitted = body.charStream().buffered().use { reader ->
+                SseStreamParser.parseGeminiSse(reader) { delta -> onDelta(delta) }
             }
-            return sb.toString().trim().ifBlank { "No text returned by $modelId." }
+            if (!emitted) {
+                onDelta("No text returned by $modelId.")
+            }
         }
     }
 
-    private fun executeOpenRouterChat(
+    private suspend fun streamOpenRouterChatSse(
         apiKey: String,
         modelId: String,
         prompt: String,
-        systemInstruction: String
-    ): String {
+        systemInstruction: String,
+        onDelta: suspend (String) -> Unit
+    ) {
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content", systemInstruction))
             .put(JSONObject().put("role", "user").put("content", prompt))
 
         val payload = JSONObject()
             .put("model", modelId)
+            .put("stream", true)
             .put("messages", messages)
 
         val request = Request.Builder()
             .url("https://openrouter.ai/api/v1/chat/completions")
             .header("Authorization", "Bearer $apiKey")
+            .header("Accept", "text/event-stream")
             .header("HTTP-Referer", "https://mindsparqeducation.com.np")
             .header("X-Title", "MindSparQ Office")
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
         httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                val bodyStr = response.body?.string().orEmpty()
                 throw IllegalStateException(parseErrorMessage(bodyStr) ?: "OpenRouter HTTP ${response.code}")
             }
-            val root = JSONObject(bodyStr)
-            val choices = root.optJSONArray("choices")
-            val msg = choices?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
-            return msg.trim().ifBlank { "No text returned by $modelId." }
+            val body = response.body ?: throw IllegalStateException("Empty OpenRouter streaming response.")
+            val emitted = body.charStream().buffered().use { reader ->
+                SseStreamParser.parseOpenRouterSse(reader) { delta -> onDelta(delta) }
+            }
+            if (!emitted) {
+                onDelta("No text returned by $modelId.")
+            }
         }
     }
 
-    // --- Android Keystore AES-256-GCM Secret Encryption ---
+    // --- Fail-Closed Android Keystore AES-256-GCM Secret Encryption (SEC-001) ---
 
-    private fun getOrCreateKeystoreSecretKey(): SecretKey {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val existing = keyStore.getKey(KEYSTORE_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
-
-        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        val spec = KeyGenParameterSpec.Builder(
-            KEYSTORE_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        keyGen.init(spec)
-        return keyGen.generateKey()
-    }
-
+    @Throws(KeystoreUnavailableException::class)
     private fun encryptSecret(plain: String): String {
         if (plain.isEmpty()) return ""
-        return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeystoreSecretKey())
-            val iv = cipher.iv
-            val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            val combined = ByteArray(1 + iv.size + encrypted.size)
-            combined[0] = iv.size.toByte()
-            System.arraycopy(iv, 0, combined, 1, iv.size)
-            System.arraycopy(encrypted, 0, combined, 1 + iv.size, encrypted.size)
-            Base64.encodeToString(combined, Base64.NO_WRAP)
-        } catch (e: Exception) {
-            Log.w(TAG, "Keystore unavailable in test/device; using fallback obfuscation", e)
-            "fb:" + Base64.encodeToString(plain.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        }
+        return cryptoEngine.encrypt(plain)
     }
 
-    private fun decryptSecret(stored: String?): String {
+    /**
+     * Reads a stored secret and migrates any legacy Base64 (`fb:`) entries into
+     * Keystore-backed AES-256-GCM. If migration fails because Keystore is unavailable,
+     * the legacy insecure entry is purged rather than left in plaintext/Base64.
+     */
+    private fun readAndMigrateSecret(prefKey: String): String {
+        val stored = prefs.getString(prefKey, null)
         if (stored.isNullOrBlank()) return ""
         if (stored.startsWith("fb:")) {
-            return runCatching {
+            val legacyPlain = runCatching {
                 String(Base64.decode(stored.removePrefix("fb:"), Base64.NO_WRAP), Charsets.UTF_8)
             }.getOrDefault("")
+            if (legacyPlain.isBlank()) {
+                prefs.edit().remove(prefKey).apply()
+                return ""
+            }
+            return try {
+                val migratedCiphertext = cryptoEngine.encrypt(legacyPlain)
+                prefs.edit().putString(prefKey, migratedCiphertext).apply()
+                Log.i(TAG, "Migrated legacy obfuscated secret to Android Keystore.")
+                legacyPlain
+            } catch (e: KeystoreUnavailableException) {
+                Log.e(TAG, "Keystore unavailable during legacy secret migration; purging insecure entry.")
+                prefs.edit().remove(prefKey).apply()
+                ""
+            }
+        }
+        return decryptSecret(stored, prefKey)
+    }
+
+    private fun decryptSecret(stored: String?, prefKey: String? = null): String {
+        if (stored.isNullOrBlank()) return ""
+        if (stored.startsWith("fb:")) {
+            // Never accept unmigrated legacy Base64 secrets on runtime read paths.
+            if (prefKey != null) prefs.edit().remove(prefKey).apply()
+            return ""
         }
         return try {
-            val combined = Base64.decode(stored, Base64.NO_WRAP)
-            val ivLen = combined[0].toInt() and 0xFF
-            val iv = combined.copyOfRange(1, 1 + ivLen)
-            val cipherBytes = combined.copyOfRange(1 + ivLen, combined.size)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKeystoreSecretKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to decrypt stored key", e)
+            cryptoEngine.decrypt(stored)
+        } catch (e: KeystoreUnavailableException) {
+            Log.w(TAG, "Failed to decrypt stored key via Keystore (key invalidated or device restored).")
             ""
         }
     }

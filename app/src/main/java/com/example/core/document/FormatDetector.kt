@@ -1,6 +1,7 @@
 package com.example.core.document
 
 import com.example.core.model.DocumentFormat
+import com.example.core.security.BoundedStreamReader
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 
@@ -37,6 +38,8 @@ object FormatDetector {
     private val FTYP_MAGIC = byteArrayOf(0x66, 0x74, 0x79, 0x70)      // ftyp (MP4/M4A)
     private val WEBM_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
     private val RTF_MAGIC = "{\\rtf".toByteArray(Charsets.US_ASCII)
+    private val SAV_MAGIC_V2 = "\$FL2".toByteArray(Charsets.US_ASCII)
+    private val SAV_MAGIC_V3 = "\$FL3".toByteArray(Charsets.US_ASCII)
 
     fun detect(
         headerBytes: ByteArray?,
@@ -91,6 +94,9 @@ object FormatDetector {
             }
             if (startsWith(headerBytes, RTF_MAGIC)) {
                 return FormatDetectionResult(DocumentFormat.RTF, true, "Verified RTF {\\rtf header")
+            }
+            if (startsWith(headerBytes, SAV_MAGIC_V2) || startsWith(headerBytes, SAV_MAGIC_V3)) {
+                return FormatDetectionResult(DocumentFormat.SAV, true, "Verified SPSS \$FL2/\$FL3 data file")
             }
             if (startsWith(headerBytes, ZIP_MAGIC)) {
                 val zipDetected = inspectZipContainer(headerBytes, ext)
@@ -156,10 +162,10 @@ object FormatDetector {
             var foundFormat: DocumentFormat? = null
             var detail = ""
             var entriesChecked = 0
-            while (entriesChecked < 40) {
+            while (entriesChecked < 120) {
                 val entry = zis.nextEntry ?: break
                 entriesChecked++
-                val name = entry.name.lowercase()
+                val name = entry.name.trimStart('/').lowercase()
                 when {
                     name.startsWith("word/") -> {
                         foundFormat = DocumentFormat.DOCX
@@ -177,7 +183,11 @@ object FormatDetector {
                         break
                     }
                     name == "mimetype" -> {
-                        val content = zis.readBytes().toString(Charsets.UTF_8).trim()
+                        val content = BoundedStreamReader.readBytesBounded(
+                            zis,
+                            maxBytes = 1024,
+                            label = "ZIP mimetype entry"
+                        ).toString(Charsets.UTF_8).trim()
                         when {
                             content.contains("opendocument.text") -> {
                                 foundFormat = DocumentFormat.ODT
@@ -211,23 +221,27 @@ object FormatDetector {
     }
 
     fun detectFromMimeOrExtension(mimeType: String, ext: String): DocumentFormat {
+        // Explicit extension checks first for formats whose Android MIME types frequently collide
+        // (e.g., Samsung/Android often reports .csv as application/vnd.ms-excel).
         return when {
-            mimeType == "application/pdf" || ext == "pdf" -> DocumentFormat.PDF
-            mimeType.contains("wordprocessingml") || ext in setOf("docx", "docm", "dotx") -> DocumentFormat.DOCX
-            mimeType == "application/msword" || ext == "doc" -> DocumentFormat.DOC
-            mimeType.contains("opendocument.text") || ext == "odt" -> DocumentFormat.ODT
-            mimeType.contains("rtf") || ext == "rtf" -> DocumentFormat.RTF
-            mimeType == "application/epub+zip" || ext == "epub" -> DocumentFormat.EPUB
+            ext == "pdf" || mimeType == "application/pdf" -> DocumentFormat.PDF
+            ext == "csv" || mimeType == "text/csv" || mimeType == "text/comma-separated-values" ||
+                mimeType == "text/x-comma-separated-values" || mimeType == "application/csv" -> DocumentFormat.CSV
+            ext == "tsv" || mimeType == "text/tab-separated-values" -> DocumentFormat.TSV
+            ext == "sav" || ext == "zsav" -> DocumentFormat.SAV
+            ext in setOf("docx", "docm", "dotx") || mimeType.contains("wordprocessingml") -> DocumentFormat.DOCX
+            ext == "doc" || mimeType == "application/msword" -> DocumentFormat.DOC
+            ext == "odt" || mimeType.contains("opendocument.text") -> DocumentFormat.ODT
+            ext == "rtf" || mimeType.contains("rtf") -> DocumentFormat.RTF
+            ext == "epub" || mimeType == "application/epub+zip" -> DocumentFormat.EPUB
             ext == "xlsm" -> DocumentFormat.XLSM
-            mimeType.contains("spreadsheetml") || ext in setOf("xlsx", "xltx") -> DocumentFormat.XLSX
-            mimeType == "application/vnd.ms-excel" || ext == "xls" -> DocumentFormat.XLS
-            mimeType.contains("opendocument.spreadsheet") || ext in setOf("ods", "fods") -> DocumentFormat.ODS
-            mimeType == "text/csv" || mimeType == "text/comma-separated-values" || ext == "csv" -> DocumentFormat.CSV
-            mimeType == "text/tab-separated-values" || ext == "tsv" -> DocumentFormat.TSV
+            ext in setOf("xlsx", "xltx") || mimeType.contains("spreadsheetml") -> DocumentFormat.XLSX
+            ext == "xls" || mimeType == "application/vnd.ms-excel" -> DocumentFormat.XLS
+            ext in setOf("ods", "fods") || mimeType.contains("opendocument.spreadsheet") -> DocumentFormat.ODS
             ext == "ppsx" -> DocumentFormat.PPSX
-            mimeType.contains("presentationml") || ext in setOf("pptx", "pptm") -> DocumentFormat.PPTX
-            mimeType == "application/vnd.ms-powerpoint" || ext in setOf("ppt", "pps") -> DocumentFormat.PPT
-            mimeType.contains("opendocument.presentation") || ext == "odp" -> DocumentFormat.ODP
+            ext in setOf("pptx", "pptm") || mimeType.contains("presentationml") -> DocumentFormat.PPTX
+            ext in setOf("ppt", "pps") || mimeType == "application/vnd.ms-powerpoint" -> DocumentFormat.PPT
+            ext == "odp" || mimeType.contains("opendocument.presentation") -> DocumentFormat.ODP
             mimeType == "text/markdown" || ext in setOf("md", "markdown") -> DocumentFormat.MARKDOWN
             mimeType == "text/html" || ext in setOf("html", "htm") -> DocumentFormat.HTML
             mimeType == "application/json" || ext in setOf("json", "jsonl") -> DocumentFormat.JSON

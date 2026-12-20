@@ -459,6 +459,35 @@ fun AboutSupportScreen(
                     }
                 }
 
+                // Third-Party Open-Source Licenses & Attribution (Play Store Compliance)
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Open-Source Licenses & Notices",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "• Apache PDFBox-Android (2.0.27.0) — Apache License 2.0\n" +
+                                    "• SQLCipher for Android (4.6.1) — BSD License (Zetetic LLC)\n" +
+                                    "• AndroidX, Compose, Room, Biometric, Credentials, OkHttp, Coil, Kotlinx Coroutines, Firebase SDK — Apache License 2.0\n" +
+                                    "• Inter, JetBrains Mono, Plus Jakarta Sans — SIL Open Font License 1.1",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 // Brand Footer
                 item {
                     Column(

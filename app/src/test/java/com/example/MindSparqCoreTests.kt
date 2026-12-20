@@ -108,8 +108,12 @@ class MindSparqCoreTests {
         assertEquals(RouteDestination.UNIVERSAL_ARCHIVE_BROWSER, zipRoute.destination)
 
         val legacyDocRoute = router.route(sampleSource("doc1", "Legacy.doc", DocumentFormat.DOC))
-        assertEquals(RouteDestination.OFFICE_INSPECTOR_EXTERNAL, legacyDocRoute.destination)
-        assertFalse(EngineCapability.EDIT in legacyDocRoute.capabilities)
+        assertEquals(RouteDestination.NATIVE_TEXT_READER, legacyDocRoute.destination)
+        assertTrue(EngineCapability.READ in legacyDocRoute.capabilities)
+
+        val epubRoute = router.route(sampleSource("epub1", "Book.epub", DocumentFormat.EPUB))
+        assertEquals(RouteDestination.OFFICE_INSPECTOR_EXTERNAL, epubRoute.destination)
+        assertFalse(EngineCapability.EDIT in epubRoute.capabilities)
     }
 
     @Test

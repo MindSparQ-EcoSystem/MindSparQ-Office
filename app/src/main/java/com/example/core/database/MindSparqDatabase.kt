@@ -13,8 +13,10 @@ import com.example.core.model.DocumentItem
 import com.example.core.model.ReaderThemeMode
 import com.example.core.model.ReadingProgress
 import com.example.core.model.ThemePreference
+import com.example.core.security.DatabasePassphraseManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [
@@ -25,7 +27,7 @@ import kotlinx.coroutines.flow.map
         AiHistoryEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class MindSparqDatabase : RoomDatabase() {
     abstract fun documentDao(): DocumentDao
@@ -35,17 +37,31 @@ abstract class MindSparqDatabase : RoomDatabase() {
     abstract fun aiHistoryDao(): AiHistoryDao
 
     companion object {
+        const val DATABASE_NAME = "mindsparq_office.db"
+
         @Volatile
         private var INSTANCE: MindSparqDatabase? = null
 
         fun getInstance(context: Context): MindSparqDatabase {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    MindSparqDatabase::class.java,
-                    "mindsparq_office.db"
-                ).build().also { INSTANCE = it }
+                INSTANCE ?: buildEncryptedDatabase(context.applicationContext).also { INSTANCE = it }
             }
+        }
+
+        private fun buildEncryptedDatabase(appContext: Context): MindSparqDatabase {
+            System.loadLibrary("sqlcipher")
+            val passphraseManager = DatabasePassphraseManager(appContext)
+            val passphrase = passphraseManager.getOrCreatePassphrase()
+            val dbFile = appContext.getDatabasePath(DATABASE_NAME)
+            passphraseManager.migratePlaintextDatabaseIfNeeded(dbFile, passphrase)
+            val factory = SupportOpenHelperFactory(passphrase)
+            return Room.databaseBuilder(
+                appContext,
+                MindSparqDatabase::class.java,
+                DATABASE_NAME
+            )
+                .openHelperFactory(factory)
+                .build()
         }
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
 import android.util.Log
+import com.example.core.security.BoundedStreamReader
 import java.io.File
 
 private const val TAG = "VoiceRecorder"
@@ -55,7 +56,11 @@ class VoiceRecorderController(private val context: Context) {
             runCatching { active.release() }
             recorder = null
         }
-        val bytes = file.readBytes()
+        val bytes = BoundedStreamReader.readFileBytesBounded(
+            file,
+            BoundedStreamReader.DEFAULT_MAX_AUDIO_BYTES,
+            "Voice recording"
+        )
         runCatching { file.delete() }
         outputFile = null
         if (bytes.isEmpty()) {

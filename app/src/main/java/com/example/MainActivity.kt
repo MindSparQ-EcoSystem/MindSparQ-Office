@@ -3,11 +3,11 @@ package com.example
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -27,13 +28,18 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MergeType
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
@@ -80,7 +86,9 @@ import com.example.core.model.DocumentFormat
 import com.example.core.model.DocumentItem
 import com.example.core.model.RouteDestination
 import com.example.core.model.ThemePreference
+import com.example.core.security.BiometricLockManager
 import com.example.engine.ai.configureAppCheck
+import com.example.engine.office.OfficeTemplateKind
 import com.example.ui.MindSparqViewModel
 import com.example.ui.components.AiConsentDialog
 import com.example.ui.components.CreatePdfDialog
@@ -113,15 +121,17 @@ private val TOP_DESTINATIONS = listOf(
     MindSparqNavItem(ROUTE_SETTINGS, "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val incomingExternalUriState = mutableStateOf<Uri?>(null)
+    private lateinit var biometricLockManager: BiometricLockManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Mandatory Firebase App Check configuration with launch intent before any UI or ViewModels.
         configureAppCheck(this, intent)
+        biometricLockManager = BiometricLockManager(this)
 
         enableEdgeToEdge()
 
@@ -130,6 +140,26 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: MindSparqViewModel = viewModel()
             val prefs by vm.preferences.collectAsStateWithLifecycle()
+            var biometricEnabled by remember { mutableStateOf(biometricLockManager.isLockEnabled()) }
+            var isUnlocked by remember { mutableStateOf(!biometricLockManager.isLockEnabled()) }
+            var lockError by remember { mutableStateOf<String?>(null) }
+
+            LaunchedEffect(biometricEnabled, isUnlocked) {
+                if (biometricEnabled && !isUnlocked) {
+                    if (biometricLockManager.canAuthenticate()) {
+                        biometricLockManager.promptUnlock(
+                            activity = this@MainActivity,
+                            onSuccess = {
+                                lockError = null
+                                isUnlocked = true
+                            },
+                            onError = { msg -> lockError = msg }
+                        )
+                    } else {
+                        isUnlocked = true
+                    }
+                }
+            }
 
             val darkTheme = when (prefs.themePreference) {
                 ThemePreference.SYSTEM -> isSystemInDarkTheme()
@@ -138,11 +168,67 @@ class MainActivity : ComponentActivity() {
             }
 
             MindSparqTheme(darkTheme = darkTheme) {
-                MindSparqOfficeApp(
-                    viewModel = vm,
-                    initialExternalUri = incomingExternalUriState.value,
-                    onConsumeExternalUri = { incomingExternalUriState.value = null }
-                )
+                if (biometricEnabled && !isUnlocked) {
+                    androidx.compose.material3.Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Text("MindSparQ Office Locked", style = MaterialTheme.typography.headlineSmall)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = lockError ?: "Authenticate with biometrics or device PIN to access your encrypted workspace.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            Button(onClick = {
+                                biometricLockManager.promptUnlock(
+                                    activity = this@MainActivity,
+                                    onSuccess = {
+                                        lockError = null
+                                        isUnlocked = true
+                                    },
+                                    onError = { msg -> lockError = msg }
+                                )
+                            }) {
+                                Text("Unlock Now")
+                            }
+                        }
+                    }
+                } else {
+                    MindSparqOfficeApp(
+                        viewModel = vm,
+                        initialExternalUri = incomingExternalUriState.value,
+                        onConsumeExternalUri = { incomingExternalUriState.value = null },
+                        biometricLockEnabled = biometricEnabled,
+                        onToggleBiometricLock = { enabled ->
+                            if (enabled && !biometricLockManager.canAuthenticate()) {
+                                vm.showMessage("Set up a screen lock or biometric on your device first.")
+                            } else {
+                                biometricLockManager.setLockEnabled(enabled)
+                                biometricEnabled = enabled
+                                isUnlocked = true
+                                vm.showMessage(
+                                    if (enabled) "Biometric App Lock enabled." else "Biometric App Lock disabled."
+                                )
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -168,7 +254,9 @@ class MainActivity : ComponentActivity() {
 private fun MindSparqOfficeApp(
     viewModel: MindSparqViewModel,
     initialExternalUri: Uri?,
-    onConsumeExternalUri: () -> Unit
+    onConsumeExternalUri: () -> Unit,
+    biometricLockEnabled: Boolean = false,
+    onToggleBiometricLock: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -196,6 +284,7 @@ private fun MindSparqOfficeApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCreatePdfDialog by remember { mutableStateOf(false) }
+    var showQuickCreateSheet by remember { mutableStateOf(false) }
     var createPdfInitialTitle by remember { mutableStateOf("") }
     var createPdfInitialBody by remember { mutableStateOf("") }
     var overflowDoc by remember { mutableStateOf<DocumentItem?>(null) }
@@ -300,7 +389,8 @@ private fun MindSparqOfficeApp(
                     MindSparqBottomNavBar(
                         items = TOP_DESTINATIONS,
                         currentRoute = currentRoute,
-                        onSelectRoute = ::navigateTopTab
+                        onSelectRoute = ::navigateTopTab,
+                        onQuickCreateClick = { showQuickCreateSheet = true }
                     )
                 }
             }
@@ -409,7 +499,10 @@ private fun MindSparqOfficeApp(
                                 showCreatePdfDialog = true
                             },
                             onClearChat = viewModel::clearAiConversation,
-                            onShowMessage = viewModel::showMessage
+                            onShowMessage = viewModel::showMessage,
+                            onApproveAiEdit = viewModel::approveAiDocumentEdit,
+                            onRejectAiEdit = viewModel::rejectAiDocumentEdit,
+                            onRollbackAiEdit = viewModel::rollbackLastAiDocumentEdit
                         )
                     }
 
@@ -437,7 +530,9 @@ private fun MindSparqOfficeApp(
                             onSelectAiPrivacy = viewModel::setAiPrivacyMode,
                             onToggleHighThinkingDefault = viewModel::setHighThinkingDefault,
                             onClearRenderCache = viewModel::clearPdfRenderCache,
-                            onClearAiHistory = viewModel::clearSavedAiHistory
+                            onClearAiHistory = viewModel::clearSavedAiHistory,
+                            biometricLockEnabled = biometricLockEnabled,
+                            onToggleBiometricLock = onToggleBiometricLock
                         )
                     }
 
@@ -477,6 +572,7 @@ private fun MindSparqOfficeApp(
                             onShare = ::launchShare,
                             onOpenExternal = ::launchExternalOpen,
                             onRepickFile = { openDocumentLauncher.launch(arrayOf("application/pdf")) },
+                            onUnlockPasswordPdf = viewModel::unlockPasswordProtectedPdf,
                             onBack = {
                                 viewModel.closePdfReader()
                                 navController.popBackStack()
@@ -488,6 +584,7 @@ private fun MindSparqOfficeApp(
                         DocumentInspectorScreen(
                             state = inspectorState,
                             onSaveEditedDocument = viewModel::saveEditedDocumentCopy,
+                            onSaveRichDocx = viewModel::saveRichDocumentCopy,
                             onSaveSpreadsheetCsv = viewModel::saveSpreadsheetCopyCsv,
                             onSaveSpreadsheetXlsx = viewModel::saveSpreadsheetCopyXlsx,
                             onExportSlidesToPdf = { doc, slides ->
@@ -498,6 +595,7 @@ private fun MindSparqOfficeApp(
                                     }
                                 }
                             },
+                            onSaveSlidesPptx = viewModel::saveSlidesDeckPptx,
                             onExtractArchive = viewModel::extractArchiveToWorkspace,
                             onTranscribeMediaUri = { uri ->
                                 viewModel.transcribePickedAudioUri(uri)
@@ -541,11 +639,133 @@ private fun MindSparqOfficeApp(
                                     }
                                 }
                             },
+                            onOfflineOcrImage = { doc, bmp ->
+                                viewModel.runOfflineOcrToNote(doc, bmp) { ocrNoteDoc ->
+                                    viewModel.openDocument(ocrNoteDoc) { dest ->
+                                        navController.popBackStack()
+                                        navigateToRouteDestination(dest)
+                                    }
+                                }
+                            },
                             onOpenExternal = ::launchExternalOpen,
                             onShare = ::launchShare,
                             onBack = { navController.popBackStack() }
                         )
                     }
+                }
+            }
+        }
+    }
+
+    // Quick-Create Studio Bottom Sheet (from Executive Center '+' Button)
+    if (showQuickCreateSheet) {
+        ModalBottomSheet(onDismissRequest = { showQuickCreateSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 28.dp)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                    Text(
+                        text = "Quick Create Studio",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        text = "Create a new offline-first document or import from storage",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                ListItem(
+                    headlineContent = { Text("Rich Word Document (.docx)") },
+                    supportingContent = { Text("Headings, bold/italic, colors, tables, checklists & PDF export") },
+                    leadingContent = { Icon(Icons.Filled.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier.clickable {
+                        showQuickCreateSheet = false
+                        viewModel.createQuickWordDocument { doc ->
+                            viewModel.openDocument(doc) { dest -> navigateToRouteDestination(dest) }
+                        }
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text("Quick Rich Note (.md)") },
+                    supportingContent = { Text("Interactive checklists, headings & Nepali/English notes") },
+                    leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
+                    modifier = Modifier.clickable {
+                        showQuickCreateSheet = false
+                        viewModel.createQuickRichNote { doc ->
+                            viewModel.openDocument(doc) { dest -> navigateToRouteDestination(dest) }
+                        }
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text("Spreadsheet Workbook (.xlsx)") },
+                    supportingContent = { Text("Live formulas, multi-sheet grid, charts & XLSX/CSV export") },
+                    leadingContent = { Icon(Icons.Filled.TableChart, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+                    modifier = Modifier.clickable {
+                        showQuickCreateSheet = false
+                        viewModel.createQuickSpreadsheet { doc ->
+                            viewModel.openDocument(doc) { dest -> navigateToRouteDestination(dest) }
+                        }
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text("Presentation Deck (.pptx)") },
+                    supportingContent = { Text("16:9 visual canvas, themes, speaker notes & PPTX/PDF export") },
+                    leadingContent = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier.clickable {
+                        showQuickCreateSheet = false
+                        viewModel.createQuickPresentation { doc ->
+                            viewModel.openDocument(doc) { dest -> navigateToRouteDestination(dest) }
+                        }
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text("PDF Document (.pdf)") },
+                    supportingContent = { Text("Generate a clean multi-page local PDF") },
+                    leadingContent = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    modifier = Modifier.clickable {
+                        showQuickCreateSheet = false
+                        createPdfInitialTitle = ""
+                        createPdfInitialBody = ""
+                        showCreatePdfDialog = true
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text("Import Any File from Device") },
+                    supportingContent = { Text("PDF, DOCX, DOC, XLSX, XLS, CSV, SAV, PPTX, PPT, Images") },
+                    leadingContent = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        showQuickCreateSheet = false
+                        openDocumentLauncher.launch(arrayOf("*/*"))
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                Text(
+                    text = "Templates Studio (Offline Ready)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+                OfficeTemplateKind.entries.forEach { template ->
+                    ListItem(
+                        headlineContent = { Text(template.title) },
+                        supportingContent = { Text(template.subtitle) },
+                        leadingContent = {
+                            Icon(
+                                imageVector = if (template.fileExtension == "xlsx") Icons.Filled.TableChart else Icons.Filled.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                        },
+                        modifier = Modifier.clickable {
+                            showQuickCreateSheet = false
+                            viewModel.createFromTemplate(template) { doc ->
+                                viewModel.openDocument(doc) { dest -> navigateToRouteDestination(dest) }
+                            }
+                        }
+                    )
                 }
             }
         }

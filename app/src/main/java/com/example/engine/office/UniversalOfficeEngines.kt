@@ -10,6 +10,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import com.example.core.model.DocumentFormat
 import com.example.core.model.DocumentItem
+import com.example.core.security.BoundedStreamReader
 import com.example.core.storage.SafDocumentManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -222,7 +223,8 @@ object SpreadsheetFormulaEngine {
             ?: ','
     }
 
-    fun parseCsv(text: String, forcedDelimiter: Char? = null): WorkbookModel {
+    fun parseCsv(rawText: String, forcedDelimiter: Char? = null): WorkbookModel {
+        val text = rawText.removePrefix("\uFEFF")
         val delimiter = forcedDelimiter ?: detectDelimiter(text)
         val rows = mutableListOf<List<String>>()
         val currentRow = mutableListOf<String>()
@@ -281,19 +283,39 @@ object SpreadsheetFormulaEngine {
 
     fun parseXlsx(input: InputStream): WorkbookModel {
         val entries = readAllZipEntries(input)
-        val sharedStrings = entries["xl/sharedStrings.xml"]?.let(::parseXlsxSharedStrings) ?: emptyList()
+        val entriesLower = entries.entries.associate { it.key.lowercase() to it.value }
+        val sharedStrings = entriesLower["xl/sharedstrings.xml"]?.let(::parseXlsxSharedStrings) ?: emptyList()
+        val sheetNames = entriesLower["xl/workbook.xml"]?.let(::parseXlsxSheetNames) ?: emptyList()
         val sheetPaths = entries.keys
-            .filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
-            .sorted()
+            .filter { Regex("^xl/worksheets/sheet\\d+\\.xml$", RegexOption.IGNORE_CASE).matches(it) }
+            .sortedBy { Regex("\\d+").find(it)?.value?.toIntOrNull() ?: Int.MAX_VALUE }
 
         val sheets = sheetPaths.mapIndexed { idx, path ->
             val xml = entries[path].orEmpty()
             val rows = parseXlsxWorksheet(xml, sharedStrings)
-            WorksheetModel("Sheet${idx + 1}", rows)
+            val name = sheetNames.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: "Sheet${idx + 1}"
+            WorksheetModel(name, rows)
         }.ifEmpty {
             listOf(WorksheetModel("Sheet1", List(8) { List(5) { "" } }))
         }
         return WorkbookModel(sheets)
+    }
+
+    private fun parseXlsxSheetNames(workbookXml: String): List<String> {
+        val names = mutableListOf<String>()
+        runCatching {
+            val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
+            parser.setInput(ByteArrayInputStream(workbookXml.toByteArray(Charsets.UTF_8)), "UTF-8")
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
+                    val name = parser.getAttributeValue(null, "name")
+                    if (!name.isNullOrBlank()) names.add(name)
+                }
+                event = parser.next()
+            }
+        }
+        return names
     }
 
     fun parseOds(input: InputStream): WorkbookModel {
@@ -562,20 +584,89 @@ $sheetOverrides
             return nums
         }
 
+        fun collectValues(argList: List<String>): List<String> {
+            val vals = mutableListOf<String>()
+            for (arg in argList) {
+                val range = expandRange(arg.trim())
+                if (range != null) {
+                    range.forEach { (r, c) -> vals.add(evaluateCell(sheet, r, c, visited)) }
+                } else {
+                    vals.add(formatFormulaValue(evaluateExpression(arg, sheet, visited)))
+                }
+            }
+            return vals
+        }
+
+        fun matchesCriteria(cellValue: String, criteriaRaw: String): Boolean {
+            val crit = criteriaRaw.trim()
+            val numVal = cellValue.toDoubleOrNull()
+            return when {
+                crit.startsWith(">=") && numVal != null -> numVal >= (crit.drop(2).trim().toDoubleOrNull() ?: Double.MAX_VALUE)
+                crit.startsWith("<=") && numVal != null -> numVal <= (crit.drop(2).trim().toDoubleOrNull() ?: -Double.MAX_VALUE)
+                crit.startsWith("<>") -> !cellValue.equals(crit.drop(2).trim(), ignoreCase = true)
+                crit.startsWith(">") && numVal != null -> numVal > (crit.drop(1).trim().toDoubleOrNull() ?: Double.MAX_VALUE)
+                crit.startsWith("<") && numVal != null -> numVal < (crit.drop(1).trim().toDoubleOrNull() ?: -Double.MAX_VALUE)
+                crit.startsWith("=") -> cellValue.equals(crit.drop(1).trim(), ignoreCase = true)
+                else -> cellValue.equals(crit, ignoreCase = true)
+            }
+        }
+
         return when (name) {
             "SUM" -> collectNumbers(args).sum()
             "AVERAGE", "AVG" -> {
                 val nums = collectNumbers(args)
                 if (nums.isEmpty()) 0.0 else nums.average()
             }
+            "MEDIAN" -> {
+                val sorted = collectNumbers(args).sorted()
+                when {
+                    sorted.isEmpty() -> 0.0
+                    sorted.size % 2 == 1 -> sorted[sorted.size / 2]
+                    else -> (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2.0
+                }
+            }
+            "PRODUCT" -> {
+                val nums = collectNumbers(args)
+                if (nums.isEmpty()) 0.0 else nums.fold(1.0) { acc, v -> acc * v }
+            }
             "COUNT" -> collectNumbers(args).size.toDouble()
+            "COUNTA" -> collectValues(args).count { it.isNotBlank() }.toDouble()
+            "COUNTBLANK" -> collectValues(args).count { it.isBlank() }.toDouble()
             "MIN" -> collectNumbers(args).minOrNull() ?: 0.0
             "MAX" -> collectNumbers(args).maxOrNull() ?: 0.0
+            "ABS" -> kotlin.math.abs(toDoubleOrNull(evaluateExpression(args.getOrElse(0) { "0" }, sheet, visited)) ?: 0.0)
+            "SQRT" -> {
+                val v = toDoubleOrNull(evaluateExpression(args.getOrElse(0) { "0" }, sheet, visited)) ?: 0.0
+                if (v < 0.0) "#NUM!" else kotlin.math.sqrt(v)
+            }
+            "POWER" -> {
+                val b = toDoubleOrNull(evaluateExpression(args.getOrElse(0) { "0" }, sheet, visited)) ?: 0.0
+                val e = toDoubleOrNull(evaluateExpression(args.getOrElse(1) { "1" }, sheet, visited)) ?: 1.0
+                Math.pow(b, e)
+            }
+            "MOD" -> {
+                val n = toDoubleOrNull(evaluateExpression(args.getOrElse(0) { "0" }, sheet, visited)) ?: 0.0
+                val d = toDoubleOrNull(evaluateExpression(args.getOrElse(1) { "1" }, sheet, visited)) ?: 0.0
+                if (d == 0.0) "#DIV/0!" else n % d
+            }
+            "INT" -> kotlin.math.floor(toDoubleOrNull(evaluateExpression(args.getOrElse(0) { "0" }, sheet, visited)) ?: 0.0)
             "ROUND" -> {
                 val v = toDoubleOrNull(evaluateExpression(args.getOrElse(0) { "0" }, sheet, visited)) ?: 0.0
                 val digits = (toDoubleOrNull(evaluateExpression(args.getOrElse(1) { "0" }, sheet, visited)) ?: 0.0).toInt()
                 val factor = Math.pow(10.0, digits.toDouble())
                 kotlin.math.round(v * factor) / factor
+            }
+            "ROUNDUP" -> {
+                val v = toDoubleOrNull(evaluateExpression(args.getOrElse(0) { "0" }, sheet, visited)) ?: 0.0
+                val digits = (toDoubleOrNull(evaluateExpression(args.getOrElse(1) { "0" }, sheet, visited)) ?: 0.0).toInt()
+                val factor = Math.pow(10.0, digits.toDouble())
+                if (v >= 0) kotlin.math.ceil(v * factor) / factor else kotlin.math.floor(v * factor) / factor
+            }
+            "ROUNDDOWN" -> {
+                val v = toDoubleOrNull(evaluateExpression(args.getOrElse(0) { "0" }, sheet, visited)) ?: 0.0
+                val digits = (toDoubleOrNull(evaluateExpression(args.getOrElse(1) { "0" }, sheet, visited)) ?: 0.0).toInt()
+                val factor = Math.pow(10.0, digits.toDouble())
+                if (v >= 0) kotlin.math.floor(v * factor) / factor else kotlin.math.ceil(v * factor) / factor
             }
             "IF" -> {
                 val cond = evaluateExpression(args.getOrElse(0) { "false" }, sheet, visited)
@@ -587,8 +678,105 @@ $sheetOverrides
                 val branch = if (truthy) args.getOrElse(1) { "" } else args.getOrElse(2) { "" }
                 evaluateExpression(branch, sheet, visited)
             }
+            "IFERROR" -> {
+                val res = evaluateExpression(args.getOrElse(0) { "" }, sheet, visited)
+                val s = formatFormulaValue(res)
+                if (s.startsWith("#")) evaluateExpression(args.getOrElse(1) { "" }, sheet, visited) else res
+            }
+            "AND" -> args.all { arg ->
+                val v = evaluateExpression(arg, sheet, visited)
+                when (v) {
+                    is Boolean -> v
+                    is Number -> v.toDouble() != 0.0
+                    else -> v.toString().equals("true", ignoreCase = true)
+                }
+            }
+            "OR" -> args.any { arg ->
+                val v = evaluateExpression(arg, sheet, visited)
+                when (v) {
+                    is Boolean -> v
+                    is Number -> v.toDouble() != 0.0
+                    else -> v.toString().equals("true", ignoreCase = true)
+                }
+            }
+            "NOT" -> {
+                val v = evaluateExpression(args.getOrElse(0) { "false" }, sheet, visited)
+                val b = when (v) {
+                    is Boolean -> v
+                    is Number -> v.toDouble() != 0.0
+                    else -> v.toString().equals("true", ignoreCase = true)
+                }
+                !b
+            }
+            "SUMIF" -> {
+                if (args.size < 2) return "#VALUE!"
+                val critRange = expandRange(args[0].trim()) ?: return "#REF!"
+                val criteria = formatFormulaValue(evaluateExpression(args[1], sheet, visited))
+                val sumRange = if (args.size >= 3) expandRange(args[2].trim()) ?: critRange else critRange
+                var total = 0.0
+                for (i in critRange.indices) {
+                    val (cr, cc) = critRange[i]
+                    if (matchesCriteria(evaluateCell(sheet, cr, cc, visited), criteria)) {
+                        val target = sumRange.getOrNull(i) ?: continue
+                        total += evaluateCell(sheet, target.first, target.second, visited).toDoubleOrNull() ?: 0.0
+                    }
+                }
+                total
+            }
+            "COUNTIF" -> {
+                if (args.size < 2) return "#VALUE!"
+                val critRange = expandRange(args[0].trim()) ?: return "#REF!"
+                val criteria = formatFormulaValue(evaluateExpression(args[1], sheet, visited))
+                critRange.count { (r, c) -> matchesCriteria(evaluateCell(sheet, r, c, visited), criteria) }.toDouble()
+            }
             "CONCAT", "CONCATENATE" -> args.joinToString("") { arg ->
                 formatFormulaValue(evaluateExpression(arg, sheet, visited))
+            }
+            "UPPER" -> formatFormulaValue(evaluateExpression(args.getOrElse(0) { "" }, sheet, visited)).uppercase(Locale.ROOT)
+            "LOWER" -> formatFormulaValue(evaluateExpression(args.getOrElse(0) { "" }, sheet, visited)).lowercase(Locale.ROOT)
+            "TRIM" -> formatFormulaValue(evaluateExpression(args.getOrElse(0) { "" }, sheet, visited)).trim().replace(Regex("\\s+"), " ")
+            "LEN" -> formatFormulaValue(evaluateExpression(args.getOrElse(0) { "" }, sheet, visited)).length.toDouble()
+            "LEFT" -> {
+                val s = formatFormulaValue(evaluateExpression(args.getOrElse(0) { "" }, sheet, visited))
+                val n = (toDoubleOrNull(evaluateExpression(args.getOrElse(1) { "1" }, sheet, visited)) ?: 1.0).toInt().coerceAtLeast(0)
+                s.take(n)
+            }
+            "RIGHT" -> {
+                val s = formatFormulaValue(evaluateExpression(args.getOrElse(0) { "" }, sheet, visited))
+                val n = (toDoubleOrNull(evaluateExpression(args.getOrElse(1) { "1" }, sheet, visited)) ?: 1.0).toInt().coerceAtLeast(0)
+                s.takeLast(n)
+            }
+            "MID" -> {
+                val s = formatFormulaValue(evaluateExpression(args.getOrElse(0) { "" }, sheet, visited))
+                val start = ((toDoubleOrNull(evaluateExpression(args.getOrElse(1) { "1" }, sheet, visited)) ?: 1.0).toInt() - 1).coerceAtLeast(0)
+                val len = (toDoubleOrNull(evaluateExpression(args.getOrElse(2) { "0" }, sheet, visited)) ?: 0.0).toInt().coerceAtLeast(0)
+                if (start >= s.length) "" else s.substring(start, (start + len).coerceAtMost(s.length))
+            }
+            "PMT" -> {
+                if (args.size < 3) return "#VALUE!"
+                val rate = toDoubleOrNull(evaluateExpression(args[0], sheet, visited)) ?: 0.0
+                val nper = toDoubleOrNull(evaluateExpression(args[1], sheet, visited)) ?: 0.0
+                val pv = toDoubleOrNull(evaluateExpression(args[2], sheet, visited)) ?: 0.0
+                if (nper == 0.0) "#DIV/0!"
+                else if (rate == 0.0) -pv / nper
+                else {
+                    val pvif = Math.pow(1.0 + rate, nper)
+                    -(pv * rate * pvif) / (pvif - 1.0)
+                }
+            }
+            "TODAY" -> java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+            "NOW" -> java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(java.util.Date())
+            "XLOOKUP" -> {
+                if (args.size < 3) return "#N/A"
+                val lookup = formatFormulaValue(evaluateExpression(args[0], sheet, visited))
+                val lookupCells = expandRange(args[1].trim()) ?: return "#REF!"
+                val returnCells = expandRange(args[2].trim()) ?: return "#REF!"
+                val notFound = if (args.size >= 4) formatFormulaValue(evaluateExpression(args[3], sheet, visited)) else "#N/A"
+                val idx = lookupCells.indexOfFirst { (r, c) -> evaluateCell(sheet, r, c, visited).equals(lookup, ignoreCase = true) }
+                if (idx >= 0 && idx < returnCells.size) {
+                    val (rr, rc) = returnCells[idx]
+                    evaluateCell(sheet, rr, rc, visited)
+                } else notFound
             }
             "VLOOKUP" -> {
                 if (args.size < 3) return "#N/A"
@@ -733,6 +921,7 @@ $sheetOverrides
     }
 
     private fun formatFormulaValue(v: Any): String = when (v) {
+        is Boolean -> if (v) "TRUE" else "FALSE"
         is Double -> {
             if (v % 1.0 == 0.0 && kotlin.math.abs(v) < 1e12) v.toLong().toString()
             else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
@@ -772,6 +961,8 @@ $sheetOverrides
         val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
         parser.setInput(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)), "UTF-8")
         var currentRef: Pair<Int, Int>? = null
+        var currentRowIndex = -1
+        var nextColInRow = 0
         var cellType = ""
         var currentTag = ""
         var formulaBuf = StringBuilder()
@@ -781,8 +972,14 @@ $sheetOverrides
             when (event) {
                 XmlPullParser.START_TAG -> {
                     currentTag = parser.name
-                    if (currentTag == "c") {
-                        currentRef = parser.getAttributeValue(null, "r")?.let(::parseCellRef)
+                    if (currentTag == "row") {
+                        val rowAttr = parser.getAttributeValue(null, "r")?.toIntOrNull()
+                        currentRowIndex = if (rowAttr != null && rowAttr >= 1) rowAttr - 1 else currentRowIndex + 1
+                        nextColInRow = 0
+                    } else if (currentTag == "c") {
+                        val parsedRef = parser.getAttributeValue(null, "r")?.let(::parseCellRef)
+                        currentRef = parsedRef ?: (currentRowIndex.coerceAtLeast(0) to nextColInRow)
+                        nextColInRow = currentRef.second + 1
                         cellType = parser.getAttributeValue(null, "t").orEmpty()
                         formulaBuf = StringBuilder()
                         valueBuf = StringBuilder()
@@ -802,9 +999,10 @@ $sheetOverrides
                                 val idx = valueBuf.toString().trim().toIntOrNull()
                                 if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else ""
                             }
+                            cellType == "b" -> if (valueBuf.toString().trim() == "1") "TRUE" else "FALSE"
                             else -> valueBuf.toString()
                         }
-                        if (currentRef.first < 250 && currentRef.second < 40) {
+                        if (currentRef.first < 5_000 && currentRef.second < 100) {
                             grid[currentRef] = value
                             maxR = maxOf(maxR, currentRef.first)
                             maxC = maxOf(maxC, currentRef.second)
@@ -828,28 +1026,232 @@ data class SlideItemModel(
     val number: Int,
     val title: String,
     val body: String,
-    val speakerNotes: String = ""
-)
+    val speakerNotes: String = "",
+    val embeddedImageBytes: ByteArray? = null
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SlideItemModel) return false
+        return number == other.number && title == other.title && body == other.body &&
+            speakerNotes == other.speakerNotes &&
+            ((embeddedImageBytes == null && other.embeddedImageBytes == null) ||
+                (embeddedImageBytes != null && other.embeddedImageBytes != null && embeddedImageBytes.contentEquals(other.embeddedImageBytes)))
+    }
+    override fun hashCode(): Int =
+        listOf(number, title, body, speakerNotes).hashCode() * 31 + (embeddedImageBytes?.contentHashCode() ?: 0)
+}
 
 object PresentationDeckEngine {
 
     fun parsePptx(input: InputStream): List<SlideItemModel> {
-        val entries = readAllZipEntries(input)
-        val slideKeys = entries.keys
-            .filter { Regex("^ppt/slides/slide\\d+\\.xml$").matches(it) }
+        val xmlEntries = mutableMapOf<String, String>()
+        val relEntries = mutableMapOf<String, String>()
+        val mediaByPath = mutableMapOf<String, ByteArray>()
+        var totalMedia = 0L
+        val maxMedia = 15 * 1024 * 1024L
+
+        ZipInputStream(input).use { zis ->
+            var count = 0
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                count++
+                if (count > BoundedStreamReader.DEFAULT_MAX_ZIP_ENTRIES) break
+                if (!BoundedStreamReader.isSafeZipEntryName(entry.name) || entry.isDirectory) continue
+                val name = entry.name.trimStart('/')
+                val lower = name.lowercase()
+                when {
+                    lower.endsWith(".xml") -> {
+                        xmlEntries[name] = BoundedStreamReader.readBytesBounded(
+                            zis, BoundedStreamReader.DEFAULT_MAX_XML_ENTRY_BYTES, name
+                        ).toString(Charsets.UTF_8)
+                    }
+                    lower.endsWith(".rels") -> {
+                        relEntries[lower] = BoundedStreamReader.readBytesBounded(
+                            zis, 1024 * 1024, name
+                        ).toString(Charsets.UTF_8)
+                    }
+                    lower.startsWith("ppt/media/") -> {
+                        val rem = (maxMedia - totalMedia).coerceAtLeast(0L).toInt()
+                        if (rem > 0) {
+                            runCatching {
+                                val bytes = BoundedStreamReader.readBytesBounded(zis, minOf(rem, 4 * 1024 * 1024), name)
+                                totalMedia += bytes.size
+                                mediaByPath[lower] = bytes
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val entriesLower = xmlEntries.entries.associate { it.key.lowercase() to it.value }
+        val slideKeys = xmlEntries.keys
+            .filter { Regex("^ppt/slides/slide\\d+\\.xml$", RegexOption.IGNORE_CASE).matches(it) }
             .sortedBy { Regex("\\d+").find(it)?.value?.toIntOrNull() ?: 0 }
 
         return slideKeys.mapIndexed { idx, key ->
             val slideNum = idx + 1
-            val texts = extractTextRunsFromXml(entries[key].orEmpty(), tagName = "t")
-            val title = texts.firstOrNull()?.take(120) ?: "Slide $slideNum"
-            val body = texts.drop(1).joinToString("\n")
-            val notesKey = "ppt/notesSlides/notesSlide$slideNum.xml"
-            val notes = entries[notesKey]?.let { extractTextRunsFromXml(it, "t").joinToString("\n") }.orEmpty()
-            SlideItemModel(slideNum, title, body, notes)
+            val rawNum = Regex("\\d+").find(key)?.value?.toIntOrNull() ?: slideNum
+            val paragraphs = extractPptxParagraphs(xmlEntries[key].orEmpty())
+            val title = paragraphs.firstOrNull()?.take(120) ?: "Slide $slideNum"
+            val body = paragraphs.drop(1).joinToString("\n")
+            val notesKey = "ppt/notesslides/notesslide$rawNum.xml"
+            val notes = entriesLower[notesKey]?.let { extractPptxParagraphs(it).joinToString("\n") }.orEmpty()
+
+            // Resolve first embedded image on this slide (if any)
+            val relsKey = "ppt/slides/_rels/slide$rawNum.xml.rels"
+            val slideImg = relEntries[relsKey]?.let { relsXml ->
+                val imgTarget = Regex("""Target="([^"]*\.(?:png|jpg|jpeg|webp))"""", RegexOption.IGNORE_CASE)
+                    .find(relsXml)?.groupValues?.getOrNull(1)
+                if (imgTarget != null) {
+                    val normalizedTarget = "ppt/" + imgTarget.removePrefix("../").trimStart('/').lowercase()
+                    mediaByPath[normalizedTarget]
+                } else null
+            }
+
+            SlideItemModel(slideNum, title, body, notes, slideImg)
         }.ifEmpty {
             listOf(SlideItemModel(1, "Slide 1", "Tap Edit to add slide content and speaker notes."))
         }
+    }
+
+    /**
+     * Builds a valid OOXML `.pptx` presentation archive preserving all slides, titles,
+     * body paragraphs, and speaker notes.
+     */
+    fun buildPptxBytes(slides: List<SlideItemModel>): ByteArray {
+        val safeSlides = slides.ifEmpty { listOf(SlideItemModel(1, "Slide 1", "")) }
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            val slideOverrides = safeSlides.indices.joinToString("\n") { i ->
+                """  <Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>"""
+            }
+            val notesOverrides = safeSlides.indices.joinToString("\n") { i ->
+                """  <Override PartName="/ppt/notesSlides/notesSlide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>"""
+            }
+            writeZipText(
+                zos,
+                "[Content_Types].xml",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+$slideOverrides
+$notesOverrides
+</Types>"""
+            )
+            writeZipText(
+                zos,
+                "_rels/.rels",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+</Relationships>"""
+            )
+            val sldIdXml = safeSlides.indices.joinToString("") { i ->
+                """<p:sldId id="${256 + i}" r:id="rId${i + 1}"/>"""
+            }
+            writeZipText(
+                zos,
+                "ppt/presentation.xml",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:sldIdLst>$sldIdXml</p:sldIdLst>
+  <p:sldSz cx="12192000" cy="6858000"/>
+  <p:notesSz cx="6858000" cy="9144000"/>
+</p:presentation>"""
+            )
+            val presRels = safeSlides.indices.joinToString("\n") { i ->
+                """  <Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${i + 1}.xml"/>"""
+            }
+            writeZipText(
+                zos,
+                "ppt/_rels/presentation.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+$presRels
+</Relationships>"""
+            )
+            safeSlides.forEachIndexed { i, slide ->
+                val num = i + 1
+                val bodyParas = slide.body.split('\n').filter { it.isNotBlank() }.joinToString("") { line ->
+                    """<a:p><a:r><a:rPr lang="en-US" sz="2000"/><a:t>${xmlEscape(line)}</a:t></a:r></a:p>"""
+                }.ifEmpty { """<a:p><a:endParaRPr lang="en-US"/></a:p>""" }
+
+                writeZipText(
+                    zos,
+                    "ppt/slides/slide$num.xml",
+                    """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+    <p:grpSpPr/>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="457200" y="365760"/><a:ext cx="11277600" cy="1143000"/></a:xfrm></p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="3600" b="1"/><a:t>${xmlEscape(slide.title)}</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="457200" y="1700000"/><a:ext cx="11277600" cy="4600000"/></a:xfrm></p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/>$bodyParas</p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:sld>"""
+                )
+                writeZipText(
+                    zos,
+                    "ppt/notesSlides/notesSlide$num.xml",
+                    """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+    <p:grpSpPr/>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr/>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${xmlEscape(slide.speakerNotes)}</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:notes>"""
+                )
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    private fun extractPptxParagraphs(xml: String): List<String> {
+        if (xml.isBlank()) return emptyList()
+        val result = mutableListOf<String>()
+        runCatching {
+            val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
+            parser.setInput(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)), "UTF-8")
+            var inP = false
+            var inT = false
+            val curPara = StringBuilder()
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        if (parser.name == "p") { inP = true; curPara.clear() }
+                        else if (parser.name == "t" && inP) inT = true
+                        else if (parser.name == "br" && inP) curPara.append('\n')
+                    }
+                    XmlPullParser.TEXT -> if (inT) curPara.append(parser.text)
+                    XmlPullParser.END_TAG -> {
+                        if (parser.name == "t") inT = false
+                        else if (parser.name == "p" && inP) {
+                            val trimmed = curPara.toString().trim()
+                            if (trimmed.isNotEmpty()) result.add(trimmed)
+                            inP = false
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return result
     }
 
     fun parseOdp(input: InputStream): List<SlideItemModel> {
@@ -1122,30 +1524,11 @@ object ZipArchiveEngine {
 // --- Shared ZIP & XML Helpers ---
 
 private fun readZipEntryText(input: InputStream, targetPath: String): String? {
-    ZipInputStream(input).use { zis ->
-        while (true) {
-            val entry = zis.nextEntry ?: break
-            if (entry.name.equals(targetPath, ignoreCase = true)) {
-                return zis.readBytes().toString(Charsets.UTF_8)
-            }
-        }
-    }
-    return null
+    return BoundedStreamReader.readZipEntryTextBounded(input, targetPath)
 }
 
 private fun readAllZipEntries(input: InputStream): Map<String, String> {
-    val map = mutableMapOf<String, String>()
-    ZipInputStream(input).use { zis ->
-        var count = 0
-        while (count < 120) {
-            val entry = zis.nextEntry ?: break
-            count++
-            if (!entry.isDirectory && entry.name.endsWith(".xml", ignoreCase = true)) {
-                map[entry.name] = zis.readBytes().toString(Charsets.UTF_8)
-            }
-        }
-    }
-    return map
+    return BoundedStreamReader.readAllZipXmlEntriesBounded(input)
 }
 
 private fun writeZipText(zos: ZipOutputStream, entryName: String, content: String) {

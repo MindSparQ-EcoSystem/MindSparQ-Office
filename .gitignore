@@ -15,5 +15,14 @@
 .cxx
 local.properties
 .env
+.env.*
+!.env.example
 debug.keystore
+*.jks
+*.keystore
+*.p12
+*.pfx
+*appcheck*debug*token*
+google-services.json
+app/google-services.json
 .android-preview/

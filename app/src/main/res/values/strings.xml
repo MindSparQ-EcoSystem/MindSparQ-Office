@@ -43,7 +43,7 @@
     <string name="pdf_ask_ai">Ask AI</string>
     <string name="pdf_jump_to_page">Go to Page</string>
     <string name="pdf_error_password_title">Password-Protected PDF</string>
-    <string name="pdf_error_password_body">Android PdfRenderer detected encryption on this document. Password decryption is scheduled for Phase 2 (PDFBox / Commercial SDK integration). You can open it with an external PDF reader.</string>
+    <string name="pdf_error_password_body">This PDF is password-protected. Enter the password below to unlock a local working copy while keeping the original file untouched.</string>
     <string name="pdf_error_corrupt_title">Unable to Render Document</string>
     <string name="pdf_error_corrupt_body">This file appears damaged or is not a valid PDF document. The original file has been preserved untouched.</string>
     <string name="pdf_error_permission_title">File Access Revoked</string>
@@ -62,8 +62,8 @@
     <string name="ai_record_voice">Record Voice</string>
     <string name="ai_stop_recording">Stop &amp; Transcribe</string>
     <string name="ai_import_audio">Transcribe Audio File</string>
-    <string name="ai_consent_title">Send Content to Gemini AI?</string>
-    <string name="ai_consent_body">MindSparQ Office is local-first. Only the prompt, selected text, audio clip, or active PDF page you explicitly submit will be processed by Firebase AI Logic.</string>
+    <string name="ai_consent_title">Send Content to AI Provider?</string>
+    <string name="ai_consent_body">MindSparQ Office is local-first. Only the prompt, selected text, audio clip, or active PDF page you explicitly submit will be sent to the active AI provider shown below.</string>
     <string name="ai_local_only_notice">AI features are paused because Local-Only Privacy Mode is enabled in Settings.</string>
 
     <!-- Settings -->

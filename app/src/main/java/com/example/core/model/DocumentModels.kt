@@ -32,6 +32,7 @@ enum class DocumentFormat(
     ODS("OpenDocument Sheet", "ODS", "application/vnd.oasis.opendocument.spreadsheet", DocumentCategory.SHEETS, true),
     CSV("CSV Table", "CSV", "text/csv", DocumentCategory.SHEETS),
     TSV("TSV Table", "TSV", "text/tab-separated-values", DocumentCategory.SHEETS),
+    SAV("SPSS Data File", "SAV", "application/octet-stream", DocumentCategory.SHEETS),
     PPTX("PowerPoint Deck", "PPTX", "application/vnd.openxmlformats-officedocument.presentationml.presentation", DocumentCategory.SLIDES, true),
     PPSX("PowerPoint Show", "PPSX", "application/vnd.openxmlformats-officedocument.presentationml.slideshow", DocumentCategory.SLIDES, true),
     PPT("PowerPoint 97-2003", "PPT", "application/vnd.ms-powerpoint", DocumentCategory.SLIDES, true),

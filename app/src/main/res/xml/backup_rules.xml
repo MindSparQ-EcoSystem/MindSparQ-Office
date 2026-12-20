@@ -1,13 +1,16 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SEC-003: Hardened Auto Backup rules for Android API <= 30.
+    Excludes Keystore-encrypted API key vault, encrypted Room database (AI history, URIs, bookmarks),
+    database passphrase storage, and Firebase App Check debug preferences.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="mindsparq_ai_provider_vault.xml" />
+    <exclude domain="sharedpref" path="mindsparq_db_key_vault.xml" />
+    <exclude domain="database" path="mindsparq_office.db" />
+    <exclude domain="database" path="mindsparq_office.db-wal" />
+    <exclude domain="database" path="mindsparq_office.db-shm" />
+    <exclude domain="database" path="mindsparq_office.db-journal" />
+    <exclude domain="file" path="." />
+    <exclude domain="external" path="." />
 </full-backup-content>

@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.core.document.FormatDetector
 import com.example.core.model.DocumentItem
+import com.example.core.security.BoundedStreamReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -223,16 +224,15 @@ class SafDocumentManager(private val context: Context) {
             }
         }
 
-    suspend fun readAudioBytes(uri: Uri, maxBytes: Int = 12 * 1024 * 1024): Result<Pair<ByteArray, String>> =
+    suspend fun readAudioBytes(
+        uri: Uri,
+        maxBytes: Int = BoundedStreamReader.DEFAULT_MAX_AUDIO_BYTES
+    ): Result<Pair<ByteArray, String>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val mime = context.contentResolver.getType(uri) ?: "audio/mp4"
                 val bytes = openInputStream(uri)?.use { input ->
-                    val data = input.readBytes()
-                    if (data.size > maxBytes) {
-                        throw IllegalArgumentException("Audio file exceeds 12 MB inline limit.")
-                    }
-                    data
+                    BoundedStreamReader.readBytesBounded(input, maxBytes, "Audio file")
                 } ?: throw IllegalStateException("Could not open audio file.")
                 bytes to mime
             }
@@ -246,11 +246,19 @@ class SafDocumentManager(private val context: Context) {
             runCatching {
                 val cleanName = newDisplayName.trim()
                 require(cleanName.isNotEmpty()) { "Filename cannot be empty." }
+                require(!cleanName.contains('/') && !cleanName.contains('\\') && !cleanName.contains("..")) {
+                    "Filename contains invalid path characters."
+                }
 
                 val uri = Uri.parse(item.uriString)
                 if (item.isAppLocal && uri.scheme == "file") {
                     val oldFile = File(uri.path.orEmpty())
-                    val targetFile = File(oldFile.parentFile, cleanName)
+                    val parentCanonical = oldFile.parentFile?.canonicalFile
+                        ?: throw IllegalStateException("Invalid local parent directory.")
+                    val targetFile = File(parentCanonical, cleanName)
+                    require(targetFile.canonicalFile.parentFile == parentCanonical) {
+                        "Invalid target filename path."
+                    }
                     if (!oldFile.renameTo(targetFile)) {
                         throw IllegalStateException("Unable to rename local file.")
                     }
@@ -341,7 +349,7 @@ class SafDocumentManager(private val context: Context) {
         }
     }
 
-    private fun openInputStream(uri: Uri) =
+    fun openInputStream(uri: Uri) =
         if (uri.scheme == "file") {
             File(uri.path.orEmpty()).takeIf { it.exists() }?.inputStream()
         } else {

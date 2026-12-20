@@ -88,8 +88,10 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.model.AiInteraction
 import com.example.core.model.AiPrivacyMode
+import com.example.engine.ai.AiDocumentDiffPreview
 import com.example.engine.ai.AiProviderHubState
 import com.example.engine.ai.AiProviderType
+import com.example.engine.ai.DiffChangeType
 import com.example.ui.AiChatMessage
 import com.example.ui.AiGenerationState
 import com.example.ui.AiOfficeState
@@ -120,6 +122,9 @@ fun AiOfficeScreen(
     onExportResponseToPdf: (title: String, body: String) -> Unit,
     onClearChat: () -> Unit,
     onShowMessage: (String) -> Unit,
+    onApproveAiEdit: () -> Unit = {},
+    onRejectAiEdit: () -> Unit = {},
+    onRollbackAiEdit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -253,7 +258,7 @@ fun AiOfficeScreen(
                 }
             }
 
-            // 3. Attached Document Context Pill
+            // 3. Attached Document Context Pill + Rollback Action
             if (state.attachedDocName != null) {
                 Surface(
                     shape = CircleShape,
@@ -265,14 +270,23 @@ fun AiOfficeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        val versionTag = if (state.aiEditVersionNumber > 0) " · v${state.aiEditVersionNumber}" else ""
                         Text(
-                            text = "Context: ${state.attachedDocName}",
+                            text = "Context: ${state.attachedDocName}$versionTag",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        if (state.canRollbackAiEdit) {
+                            TextButton(
+                                onClick = onRollbackAiEdit,
+                                modifier = Modifier.testTag("ai_rollback_edit_button")
+                            ) {
+                                Text("Rollback")
+                            }
+                        }
                         IconButton(onClick = onClearAttachedDoc) {
                             Icon(Icons.Filled.Close, contentDescription = "Detach document")
                         }
@@ -280,15 +294,33 @@ fun AiOfficeScreen(
                 }
             }
 
+            // 3b. AI Document Edit Diff Preview & Explicit Approval Card (AI-002)
+            state.pendingEditPreview?.let { preview ->
+                AiEditDiffPreviewCard(
+                    preview = preview,
+                    onApprove = onApproveAiEdit,
+                    onReject = onRejectAiEdit
+                )
+            }
+
             // 4. Quick Workflow Prompt Chips
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val quickPrompts = listOf(
-                    Triple("EN ↔ नेपाली", "Translate", "Translate this formal update into crisp Nepali Devanagari (नेपाली) and provide an English summary:\n"),
-                    Triple("Excel Formula", "Spreadsheet", "Write an Excel formula using XLOOKUP / SUMIFS and explain each argument step-by-step for: "),
-                    Triple("APA 7 Thesis", "Academic", "Create an APA 7 structured research outline with citation format examples for topic: "),
-                    Triple("Meeting Minutes", "Writer", "Draft professional meeting minutes with action items, owners, and deadlines based on: "),
-                    Triple("Slide Outline", "Slides", "Generate a 6-slide executive presentation outline with concise speaker notes for: ")
-                )
+                val quickPrompts = buildList {
+                    if (state.attachedDocName != null) {
+                        add(
+                            Triple(
+                                "AI Auto-Edit (Diff)",
+                                "Structured Edit",
+                                "Improve grammar, clarity, and structure of the attached document. Reply ONLY with valid JSON matching: {\"version\":1,\"summary\":\"...\",\"operations\":[{\"type\":\"replace_paragraph\",\"paragraphIndex\":0,\"newText\":\"...\",\"reason\":\"...\"}]}"
+                            )
+                        )
+                    }
+                    add(Triple("EN ↔ नेपाली", "Translate", "Translate this formal update into crisp Nepali Devanagari (नेपाली) and provide an English summary:\n"))
+                    add(Triple("Excel Formula", "Spreadsheet", "Write an Excel formula using XLOOKUP / SUMIFS and explain each argument step-by-step for: "))
+                    add(Triple("APA 7 Thesis", "Academic", "Create an APA 7 structured research outline with citation format examples for topic: "))
+                    add(Triple("Meeting Minutes", "Writer", "Draft professional meeting minutes with action items, owners, and deadlines based on: "))
+                    add(Triple("Slide Outline", "Slides", "Generate a 6-slide executive presentation outline with concise speaker notes for: "))
+                }
                 items(quickPrompts) { (label, _, template) ->
                     SuggestionChip(
                         onClick = { promptInput = template },
@@ -937,6 +969,113 @@ private fun AiMessageBubble(
                         Spacer(Modifier.width(4.dp))
                         Text("Save as PDF")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiEditDiffPreviewCard(
+    preview: AiDocumentDiffPreview,
+    onApprove: () -> Unit,
+    onReject: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_edit_diff_preview_card"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Proposed AI Edit",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "~${preview.modifiedCount}  +${preview.insertedCount}  -${preview.deletedCount}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = preview.plan.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            val changedItems = preview.items.filter { it.changeType != DiffChangeType.UNCHANGED }.take(4)
+            changedItems.forEach { item ->
+                when (item.changeType) {
+                    DiffChangeType.DELETED -> {
+                        Text(
+                            text = "- ${item.beforeText.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    DiffChangeType.INSERTED -> {
+                        Text(
+                            text = "+ ${item.afterText.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    DiffChangeType.MODIFIED -> {
+                        Text(
+                            text = "- ${item.beforeText.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "+ ${item.afterText.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    DiffChangeType.UNCHANGED -> Unit
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onReject,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_reject_edit_button")
+                ) {
+                    Text("Reject")
+                }
+                Button(
+                    onClick = onApprove,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_approve_edit_button")
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Approve & Apply")
                 }
             }
         }

@@ -97,11 +97,13 @@ import com.example.core.model.DocumentCategory
 import com.example.core.model.DocumentFormat
 import com.example.core.model.DocumentItem
 import com.example.engine.office.CodeDataValidator
+import com.example.engine.office.RichDocumentModel
 import com.example.engine.office.SlideItemModel
 import com.example.engine.office.WorkbookModel
 import com.example.ui.InspectorState
 import com.example.ui.components.FormatBadge
 import com.example.ui.components.FullFilenameDialog
+import com.example.ui.components.RichDocumentEditorView
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatFileSize
 import com.example.ui.components.formatShortDate
@@ -117,15 +119,18 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 fun DocumentInspectorScreen(
     state: InspectorState,
     onSaveEditedDocument: (DocumentItem, String, Boolean) -> Unit,
+    onSaveRichDocx: (DocumentItem, RichDocumentModel) -> Unit = { _, _ -> },
     onSaveSpreadsheetCsv: (DocumentItem, WorkbookModel) -> Unit,
     onSaveSpreadsheetXlsx: (DocumentItem, WorkbookModel) -> Unit,
     onExportSlidesToPdf: (DocumentItem, List<SlideItemModel>) -> Unit,
+    onSaveSlidesPptx: (DocumentItem, List<SlideItemModel>) -> Unit = { _, _ -> },
     onExtractArchive: (DocumentItem) -> Unit,
     onTranscribeMediaUri: (Uri) -> Unit,
     onExportTextToPdf: (DocumentItem, String) -> Unit,
     onExportImageToPdf: (DocumentItem, Bitmap) -> Unit,
     onAnalyzeTextWithAi: (DocumentItem, String) -> Unit,
     onAnalyzeImageOcr: (DocumentItem, Bitmap) -> Unit,
+    onOfflineOcrImage: (DocumentItem, Bitmap) -> Unit = { _, _ -> },
     onOpenExternal: (DocumentItem) -> Unit,
     onShare: (DocumentItem) -> Unit,
     onBack: () -> Unit
@@ -194,6 +199,7 @@ fun DocumentInspectorScreen(
                     document = state.document,
                     initialSlides = state.slides,
                     onExportDeckPdf = onExportSlidesToPdf,
+                    onSaveDeckPptx = onSaveSlidesPptx,
                     onAnalyzeWithAi = onAnalyzeTextWithAi,
                     onShare = onShare,
                     onBack = onBack
@@ -222,6 +228,17 @@ fun DocumentInspectorScreen(
             }
 
             is InspectorState.TextReady -> {
+                if (state.richDocument != null) {
+                    RichDocumentEditorView(
+                        document = state.document,
+                        initialRichDoc = state.richDocument,
+                        onSaveRichDocx = onSaveRichDocx,
+                        onExportToPdf = onExportTextToPdf,
+                        onAnalyzeWithAi = onAnalyzeTextWithAi,
+                        onShare = onShare,
+                        onBack = onBack
+                    )
+                } else {
                 var editableText by remember(state.document.id) { mutableStateOf(state.textContent) }
                 var undoStack by remember(state.document.id) { mutableStateOf(listOf<String>()) }
                 var isEditMode by remember(state.document.id) { mutableStateOf(false) }
@@ -544,6 +561,7 @@ fun DocumentInspectorScreen(
                         }
                     }
                 }
+                }
             }
 
             is InspectorState.ImageReady -> {
@@ -660,22 +678,26 @@ fun DocumentInspectorScreen(
                                     Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate 90°")
                                 }
                                 Button(
+                                    onClick = { onOfflineOcrImage(state.document, activeBitmap) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("Offline OCR", maxLines = 1)
+                                }
+                                FilledTonalButton(
                                     onClick = { onAnalyzeImageOcr(state.document, activeBitmap) },
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Vision OCR", maxLines = 1)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("AI OCR", maxLines = 1)
                                 }
                                 FilledTonalButton(
                                     onClick = { onExportImageToPdf(state.document, activeBitmap) },
-                                    modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Save PDF", maxLines = 1)
                                 }
                             }
                         }

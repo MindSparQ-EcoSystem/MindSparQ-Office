@@ -27,17 +27,29 @@ import com.example.core.model.SortOption
 import com.example.core.model.ThemePreference
 import com.example.core.storage.LocalPdfGenerator
 import com.example.core.storage.SafDocumentManager
+import com.example.engine.ai.AiDocumentDiffPreview
+import com.example.engine.ai.AiDocumentEditSessionController
 import com.example.engine.ai.AiProviderHubState
 import com.example.engine.ai.AiProviderRegistry
 import com.example.engine.ai.AiProviderType
 import com.example.engine.ai.MindSparqAiEngine
 import com.example.engine.ai.VoiceRecorderController
 import com.example.engine.office.ArchiveEntryInfo
+import com.example.engine.ocr.OfflineOcrEngine
 import com.example.engine.office.DocxOdtRtfEngine
+import com.example.engine.office.LegacyOle2OfficeReader
+import com.example.engine.office.OfficeTemplateKind
+import com.example.engine.office.ParagraphBlockStyle
 import com.example.engine.office.PresentationDeckEngine
+import com.example.engine.office.RichBlock
+import com.example.engine.office.RichDocumentModel
+import com.example.engine.office.RichDocxEngine
 import com.example.engine.office.SlideItemModel
 import com.example.engine.office.SpreadsheetFormulaEngine
+import com.example.engine.office.SpssSavReader
+import com.example.engine.office.TemplateStudioCatalog
 import com.example.engine.office.WorkbookModel
+import com.example.engine.office.WorksheetModel
 import com.example.engine.office.ZipArchiveEngine
 import com.example.engine.pdf.AndroidPdfEngine
 import com.example.engine.pdf.PdfAnnotation
@@ -94,7 +106,8 @@ sealed interface InspectorState {
     data class TextReady(
         val document: DocumentItem,
         val routing: DocumentRoutingResult,
-        val textContent: String
+        val textContent: String,
+        val richDocument: RichDocumentModel? = null
     ) : InspectorState
     data class SpreadsheetReady(
         val document: DocumentItem,
@@ -158,7 +171,10 @@ data class AiOfficeState(
     val isRecording: Boolean = false,
     val recordingSeconds: Int = 0,
     val attachedDocName: String? = null,
-    val attachedDocContext: String? = null
+    val attachedDocContext: String? = null,
+    val pendingEditPreview: AiDocumentDiffPreview? = null,
+    val canRollbackAiEdit: Boolean = false,
+    val aiEditVersionNumber: Int = 0
 )
 
 data class PageAiSheetState(
@@ -250,6 +266,7 @@ class MindSparqViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _aiState = MutableStateFlow(AiOfficeState())
     val aiState: StateFlow<AiOfficeState> = _aiState.asStateFlow()
+    private var aiEditController: AiDocumentEditSessionController? = null
 
     private val _pageAiState = MutableStateFlow(PageAiSheetState())
     val pageAiState: StateFlow<PageAiSheetState> = _pageAiState.asStateFlow()
@@ -700,31 +717,216 @@ class MindSparqViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun openEditableDocument(doc: DocumentItem, routing: DocumentRoutingResult) {
         _inspectorState.value = InspectorState.Loading(doc)
+        val isRichFormat = doc.format in setOf(
+            DocumentFormat.DOCX, DocumentFormat.DOC, DocumentFormat.ODT,
+            DocumentFormat.RTF, DocumentFormat.MARKDOWN, DocumentFormat.TXT
+        )
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     when (doc.format) {
-                        DocumentFormat.DOCX -> safManager.openReadableStream(doc.uriString)?.use {
-                            DocxOdtRtfEngine.extractDocxText(it)
-                        } ?: throw IllegalStateException("Cannot open DOCX stream.")
+                        DocumentFormat.DOCX -> {
+                            val rich = safManager.openReadableStream(doc.uriString)?.use {
+                                RichDocxEngine.parseDocx(it, doc.displayName.substringBeforeLast('.'))
+                            } ?: throw IllegalStateException("Cannot open DOCX stream.")
+                            rich.toPlainText() to rich
+                        }
 
-                        DocumentFormat.ODT -> safManager.openReadableStream(doc.uriString)?.use {
-                            DocxOdtRtfEngine.extractOdtText(it)
-                        } ?: throw IllegalStateException("Cannot open ODT stream.")
+                        DocumentFormat.DOC -> {
+                            val text = safManager.openReadableStream(doc.uriString)?.use {
+                                LegacyOle2OfficeReader.extractDocText(it)
+                            } ?: throw IllegalStateException("Cannot open DOC stream.")
+                            text to RichDocxEngine.fromPlainOrMarkdown(doc.displayName.substringBeforeLast('.'), text)
+                        }
+
+                        DocumentFormat.ODT -> {
+                            val text = safManager.openReadableStream(doc.uriString)?.use {
+                                DocxOdtRtfEngine.extractOdtText(it)
+                            } ?: throw IllegalStateException("Cannot open ODT stream.")
+                            text to RichDocxEngine.fromPlainOrMarkdown(doc.displayName.substringBeforeLast('.'), text)
+                        }
 
                         DocumentFormat.RTF -> {
                             val raw = safManager.readTextContent(doc.uriString).getOrThrow()
-                            DocxOdtRtfEngine.extractRtfPlainText(raw)
+                            val text = DocxOdtRtfEngine.extractRtfPlainText(raw)
+                            text to RichDocxEngine.fromPlainOrMarkdown(doc.displayName.substringBeforeLast('.'), text)
                         }
 
-                        else -> safManager.readTextContent(doc.uriString).getOrThrow()
+                        else -> {
+                            val text = safManager.readTextContent(doc.uriString).getOrThrow()
+                            val rich = if (isRichFormat) {
+                                RichDocxEngine.fromPlainOrMarkdown(doc.displayName.substringBeforeLast('.'), text)
+                            } else null
+                            text to rich
+                        }
                     }
                 }
             }
             result
-                .onSuccess { text -> _inspectorState.value = InspectorState.TextReady(doc, routing, text) }
+                .onSuccess { (text, richDoc) ->
+                    _inspectorState.value = InspectorState.TextReady(doc, routing, text, richDoc)
+                }
                 .onFailure { err ->
                     _inspectorState.value = InspectorState.Error(doc, err.localizedMessage ?: "Unable to read document.")
+                }
+        }
+    }
+
+    fun saveRichDocumentCopy(doc: DocumentItem, richDoc: RichDocumentModel) {
+        viewModelScope.launch {
+            val base = doc.displayName.substringBeforeLast('.').ifBlank { "Document" }
+            val suffix = System.currentTimeMillis() % 10000
+            val fileName = "${base}_edited_$suffix.docx"
+            val bytes = withContext(Dispatchers.IO) { RichDocxEngine.buildDocxBytes(richDoc) }
+            safManager.saveLocalBytes(fileName, bytes, folderLabel = "MindSparQ Word")
+                .onSuccess { saved ->
+                    repository.upsertDocument(saved)
+                    showMessage("Saved formatted ${saved.displayName} (original preserved)")
+                }
+                .onFailure { err -> showMessage(err.localizedMessage ?: "Failed to save formatted DOCX.") }
+        }
+    }
+
+    fun createQuickWordDocument(onCreated: (DocumentItem) -> Unit) {
+        viewModelScope.launch {
+            val stamp = System.currentTimeMillis() % 10000
+            val rich = RichDocumentModel(
+                title = "Untitled Document",
+                blocks = listOf(
+                    RichBlock.Paragraph(text = "Untitled Document", style = ParagraphBlockStyle.TITLE),
+                    RichBlock.Paragraph(text = "Start writing with rich formatting, headings, lists, and tables…", style = ParagraphBlockStyle.BODY)
+                )
+            )
+            val bytes = withContext(Dispatchers.IO) { RichDocxEngine.buildDocxBytes(rich) }
+            safManager.saveLocalBytes("MindSparQ_Doc_$stamp.docx", bytes, "MindSparQ Word")
+                .onSuccess { saved ->
+                    repository.upsertDocument(saved)
+                    onCreated(saved)
+                }
+                .onFailure { showMessage("Failed to create Word document.") }
+        }
+    }
+
+    fun createQuickRichNote(onCreated: (DocumentItem) -> Unit) {
+        viewModelScope.launch {
+            val stamp = System.currentTimeMillis() % 10000
+            val md = "# Quick Note\n\n- [ ] First action item\n- [ ] Second action item\n\n> Capture ideas, Nepali/English notes, and export to DOCX or PDF anytime."
+            safManager.saveLocalBytes("MindSparQ_Note_$stamp.md", md.toByteArray(Charsets.UTF_8), "MindSparQ Notes")
+                .onSuccess { saved ->
+                    repository.upsertDocument(saved)
+                    onCreated(saved)
+                }
+                .onFailure { showMessage("Failed to create Note.") }
+        }
+    }
+
+    fun createQuickSpreadsheet(onCreated: (DocumentItem) -> Unit) {
+        viewModelScope.launch {
+            val stamp = System.currentTimeMillis() % 10000
+            val wb = WorkbookModel(
+                listOf(
+                    WorksheetModel(
+                        name = "Sheet1",
+                        rows = listOf(
+                            listOf("Item", "Quantity", "Unit Price", "Total"),
+                            listOf("Sample Item", "2", "500", "=B2*C2"),
+                            listOf("Grand Total", "", "", "=SUM(D2:D2)"),
+                            listOf("", "", "", ""),
+                            listOf("", "", "", "")
+                        )
+                    )
+                )
+            )
+            val bytes = withContext(Dispatchers.IO) { SpreadsheetFormulaEngine.buildXlsxBytes(wb) }
+            safManager.saveLocalBytes("MindSparQ_Sheet_$stamp.xlsx", bytes, "MindSparQ Sheets")
+                .onSuccess { saved ->
+                    repository.upsertDocument(saved)
+                    onCreated(saved)
+                }
+                .onFailure { showMessage("Failed to create Spreadsheet.") }
+        }
+    }
+
+    fun createQuickPresentation(onCreated: (DocumentItem) -> Unit) {
+        viewModelScope.launch {
+            val stamp = System.currentTimeMillis() % 10000
+            val starterSlides = listOf(
+                SlideItemModel(1, "MindSparQ Presentation", "Executive Overview · Subtitle\nPrepared offline with MindSparQ Office", "Welcome the audience and introduce key objectives."),
+                SlideItemModel(2, "Key Highlights", "• Point 1: Offline-first local productivity\n• Point 2: Bilingual English & Nepali support\n• Point 3: AI-assisted insights", "Highlight competitive differentiators.")
+            )
+            val bytes = withContext(Dispatchers.IO) { PresentationDeckEngine.buildPptxBytes(starterSlides) }
+            safManager.saveLocalBytes("MindSparQ_Deck_$stamp.pptx", bytes, "MindSparQ Slides")
+                .onSuccess { saved ->
+                    repository.upsertDocument(saved)
+                    onCreated(saved)
+                }
+                .onFailure { showMessage("Failed to create Presentation.") }
+        }
+    }
+
+    fun saveSlidesDeckPptx(doc: DocumentItem, slides: List<SlideItemModel>) {
+        viewModelScope.launch {
+            val base = doc.displayName.substringBeforeLast('.').ifBlank { "Presentation" }
+            val name = "${base}_edited_${System.currentTimeMillis() % 10000}.pptx"
+            val bytes = withContext(Dispatchers.IO) { PresentationDeckEngine.buildPptxBytes(slides) }
+            safManager.saveLocalBytes(name, bytes, "MindSparQ Slides")
+                .onSuccess { saved ->
+                    repository.upsertDocument(saved)
+                    showMessage("Saved ${saved.displayName} (original preserved)")
+                }
+                .onFailure { err -> showMessage(err.localizedMessage ?: "Failed to save PPTX.") }
+        }
+    }
+
+    fun createFromTemplate(kind: OfficeTemplateKind, onCreated: (DocumentItem) -> Unit) {
+        viewModelScope.launch {
+            val stamp = System.currentTimeMillis() % 10000
+            val result = withContext(Dispatchers.IO) {
+                when (kind) {
+                    OfficeTemplateKind.BUSINESS_BUDGET -> {
+                        val wb = TemplateStudioCatalog.buildBusinessBudgetWorkbook()
+                        val bytes = SpreadsheetFormulaEngine.buildXlsxBytes(wb)
+                        safManager.saveLocalBytes("Business_Budget_$stamp.xlsx", bytes, "MindSparQ Templates")
+                    }
+                    else -> {
+                        val rich = TemplateStudioCatalog.buildWordTemplate(kind)
+                        val bytes = RichDocxEngine.buildDocxBytes(rich)
+                        val prefix = kind.name.lowercase()
+                        safManager.saveLocalBytes("${prefix}_$stamp.docx", bytes, "MindSparQ Templates")
+                    }
+                }
+            }
+            result
+                .onSuccess { saved ->
+                    repository.upsertDocument(saved)
+                    onCreated(saved)
+                }
+                .onFailure { showMessage("Unable to generate template.") }
+        }
+    }
+
+    fun runOfflineOcrToNote(
+        doc: DocumentItem,
+        bitmap: Bitmap,
+        onNoteCreated: (DocumentItem) -> Unit
+    ) {
+        viewModelScope.launch {
+            showMessage("Running 100% offline OCR (EN + नेपाली)…")
+            OfflineOcrEngine.recognizeTextOffline(bitmap, preferDevanagari = true)
+                .onSuccess { extracted ->
+                    val base = doc.displayName.substringBeforeLast('.').ifBlank { "Scan" }
+                    val md = "# Offline OCR — $base\n\n$extracted"
+                    val fileName = "${base}_ocr_${System.currentTimeMillis() % 10000}.md"
+                    safManager.saveLocalBytes(fileName, md.toByteArray(Charsets.UTF_8), "MindSparQ OCR")
+                        .onSuccess { saved ->
+                            repository.upsertDocument(saved)
+                            showMessage("Offline OCR complete — opened as editable note.")
+                            onNoteCreated(saved)
+                        }
+                        .onFailure { showMessage("OCR extracted text, but failed to save note.") }
+                }
+                .onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Offline OCR failed on this image.")
                 }
         }
     }
@@ -757,6 +959,14 @@ class MindSparqViewModel(application: Application) : AndroidViewModel(applicatio
                         DocumentFormat.XLSX, DocumentFormat.XLSM -> safManager.openReadableStream(doc.uriString)?.use {
                             SpreadsheetFormulaEngine.parseXlsx(it)
                         } ?: throw IllegalStateException("Cannot read XLSX stream.")
+
+                        DocumentFormat.XLS -> safManager.openReadableStream(doc.uriString)?.use {
+                            LegacyOle2OfficeReader.parseXls(it)
+                        } ?: throw IllegalStateException("Cannot read XLS stream.")
+
+                        DocumentFormat.SAV -> safManager.openReadableStream(doc.uriString)?.use {
+                            SpssSavReader.parseSav(it)
+                        } ?: throw IllegalStateException("Cannot read SPSS .sav stream.")
 
                         DocumentFormat.ODS -> safManager.openReadableStream(doc.uriString)?.use {
                             SpreadsheetFormulaEngine.parseOds(it)
@@ -820,6 +1030,10 @@ class MindSparqViewModel(application: Application) : AndroidViewModel(applicatio
                         DocumentFormat.ODP -> safManager.openReadableStream(doc.uriString)?.use {
                             PresentationDeckEngine.parseOdp(it)
                         } ?: throw IllegalStateException("Cannot read ODP deck.")
+
+                        DocumentFormat.PPT -> safManager.openReadableStream(doc.uriString)?.use {
+                            LegacyOle2OfficeReader.parsePpt(it)
+                        } ?: throw IllegalStateException("Cannot read PPT deck.")
 
                         else -> safManager.openReadableStream(doc.uriString)?.use {
                             PresentationDeckEngine.parsePptx(it)
@@ -994,14 +1208,117 @@ class MindSparqViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleAiHighThinking() { _aiState.update { it.copy(useHighThinking = !it.useHighThinking) } }
 
+    fun unlockPasswordProtectedPdf(doc: DocumentItem, password: String) {
+        if (password.isEmpty()) {
+            showMessage("Enter the PDF password to unlock.")
+            return
+        }
+        viewModelScope.launch {
+            _pdfReaderState.value = PdfReaderState.Loading(doc)
+            pdfToolsEngine.unlockPasswordPdf(doc, password)
+                .onSuccess { unlockedDoc ->
+                    repository.upsertDocument(unlockedDoc)
+                    showMessage("PDF unlocked into a local working copy (original preserved untouched).")
+                    openPdfDocument(unlockedDoc)
+                }
+                .onFailure { err ->
+                    _pdfReaderState.value = PdfReaderState.Error(
+                        document = doc,
+                        kind = PdfErrorKind.PASSWORD_PROTECTED,
+                        detail = err.localizedMessage ?: "Incorrect password. Please try again."
+                    )
+                    showMessage(err.localizedMessage ?: "Unable to unlock PDF.")
+                }
+        }
+    }
+
     fun attachDocumentTextToAi(docName: String, contentText: String) {
+        val bounded = contentText.take(12_000)
+        aiEditController = AiDocumentEditSessionController(bounded.split('\n'))
         _aiState.update {
-            it.copy(attachedDocName = docName, attachedDocContext = contentText.take(12_000))
+            it.copy(
+                attachedDocName = docName,
+                attachedDocContext = bounded,
+                pendingEditPreview = null,
+                canRollbackAiEdit = false,
+                aiEditVersionNumber = 0
+            )
         }
     }
 
     fun clearAttachedDocumentFromAi() {
-        _aiState.update { it.copy(attachedDocName = null, attachedDocContext = null) }
+        aiEditController = null
+        _aiState.update {
+            it.copy(
+                attachedDocName = null,
+                attachedDocContext = null,
+                pendingEditPreview = null,
+                canRollbackAiEdit = false,
+                aiEditVersionNumber = 0
+            )
+        }
+    }
+
+    fun proposeAiDocumentEdit(rawAiJson: String) {
+        val controller = aiEditController ?: run {
+            val currentText = _aiState.value.attachedDocContext
+            if (currentText.isNullOrBlank()) {
+                showMessage("Attach a document before proposing AI edits.")
+                return
+            }
+            AiDocumentEditSessionController(currentText.split('\n')).also { aiEditController = it }
+        }
+        runCatching { controller.proposeFromAiJson(rawAiJson) }
+            .onSuccess { preview ->
+                _aiState.update { it.copy(pendingEditPreview = preview) }
+            }
+            .onFailure { err ->
+                showMessage(err.localizedMessage ?: "Invalid AI edit plan.")
+            }
+    }
+
+    fun approveAiDocumentEdit() {
+        val controller = aiEditController ?: return
+        runCatching { controller.approveAndApplyPendingEdit() }
+            .onSuccess { version ->
+                _aiState.update {
+                    it.copy(
+                        attachedDocContext = version.paragraphs.joinToString("\n"),
+                        pendingEditPreview = null,
+                        canRollbackAiEdit = controller.canRollback,
+                        aiEditVersionNumber = version.versionNumber
+                    )
+                }
+                showMessage("Applied AI edit (Version ${version.versionNumber}). Original preserved.")
+            }
+            .onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not apply AI edit.")
+            }
+    }
+
+    fun rejectAiDocumentEdit() {
+        aiEditController?.rejectPendingEdit()
+        _aiState.update { it.copy(pendingEditPreview = null) }
+        showMessage("AI edit proposal rejected.")
+    }
+
+    fun rollbackLastAiDocumentEdit() {
+        val controller = aiEditController ?: return
+        runCatching { controller.rollbackLastEdit() }
+            .onSuccess { restored ->
+                _aiState.update {
+                    it.copy(
+                        attachedDocContext = restored.paragraphs.joinToString("\n"),
+                        pendingEditPreview = null,
+                        canRollbackAiEdit = controller.canRollback,
+                        aiEditVersionNumber = restored.versionNumber
+                    )
+                }
+                showMessage("Rolled back to Version ${restored.versionNumber}.")
+            }
+            .onFailure { err ->
+                showMessage(err.localizedMessage ?: "Nothing to roll back.")
+            }
     }
 
     fun sendAiPrompt(userPrompt: String, modeLabel: String = "Assistant") {
@@ -1082,6 +1399,9 @@ class MindSparqViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         val botMsg = AiChatMessage("a_${System.currentTimeMillis()}", false, reply, badge, highThinking)
                         _aiState.update { it.copy(messages = it.messages + botMsg, generationState = AiGenerationState.Idle) }
+                        if (!docContext.isNullOrBlank() && reply.contains("\"operations\"") && reply.contains("\"version\"")) {
+                            proposeAiDocumentEdit(reply)
+                        }
                         repository.recordAiInteraction(
                             AiInteraction(
                                 documentId = null,

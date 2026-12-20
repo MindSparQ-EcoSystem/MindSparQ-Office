@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
+import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.VideoView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderZip
@@ -69,6 +73,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -107,6 +113,7 @@ fun SpreadsheetWorkspaceView(
     var selectedRow by remember { mutableIntStateOf(0) }
     var selectedCol by remember { mutableIntStateOf(0) }
     var filterText by remember { mutableStateOf("") }
+    var showChartPreview by remember { mutableStateOf(false) }
 
     val sheet = workbook.sheets.getOrElse(activeSheetIdx) { workbook.sheets.first() }
     val rawCellVal = sheet.rows.getOrNull(selectedRow)?.getOrNull(selectedCol).orEmpty()
@@ -170,11 +177,102 @@ fun SpreadsheetWorkspaceView(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
+                IconButton(
+                    onClick = { showChartPreview = !showChartPreview },
+                    modifier = Modifier.testTag("sheet_chart_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.BarChart,
+                        contentDescription = "Toggle Chart Preview",
+                        tint = if (showChartPreview) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 IconButton(onClick = { onAnalyzeWithAi(document, SpreadsheetFormulaEngine.serializeCsv(sheet)) }) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = "Analyze Sheet with AI")
                 }
                 IconButton(onClick = { onShare(document) }) {
                     Icon(Icons.Filled.Share, contentDescription = "Share")
+                }
+            }
+        }
+
+        // Quick Inline Bar Chart Preview (Phase C)
+        if (showChartPreview) {
+            val chartBars = remember(sheet) {
+                val points = mutableListOf<Pair<String, Double>>()
+                for (r in 1 until sheet.rows.size) {
+                    val row = sheet.rows[r]
+                    val label = row.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Row ${r + 1}"
+                    val numVal = row.drop(1).mapIndexedNotNull { idx, _ ->
+                        SpreadsheetFormulaEngine.evaluateCell(sheet, r, idx + 1).toDoubleOrNull()
+                    }.lastOrNull()
+                    if (numVal != null && numVal.isFinite()) {
+                        points.add(label.take(16) to numVal)
+                    }
+                    if (points.size >= 8) break
+                }
+                points
+            }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("sheet_bar_chart_card"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Quick Chart Preview (${sheet.name})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (chartBars.isEmpty()) {
+                        Text(
+                            text = "Add numeric values in columns B+ to plot a live bar chart.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        val maxAbs = chartBars.maxOf { kotlin.math.abs(it.second) }.coerceAtLeast(1.0)
+                        chartBars.forEach { (label, value) ->
+                            val frac = (kotlin.math.abs(value) / maxAbs).toFloat().coerceIn(0.05f, 1f)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    modifier = Modifier.width(86.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(14.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(frac)
+                                            .height(14.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(MaterialTheme.colorScheme.primary)
+                                    )
+                                }
+                                Text(
+                                    text = "%.1f".format(value).removeSuffix(".0"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -470,6 +568,7 @@ fun SlidesWorkspaceView(
     document: DocumentItem,
     initialSlides: List<SlideItemModel>,
     onExportDeckPdf: (DocumentItem, List<SlideItemModel>) -> Unit,
+    onSaveDeckPptx: (DocumentItem, List<SlideItemModel>) -> Unit = { _, _ -> },
     onAnalyzeWithAi: (DocumentItem, String) -> Unit,
     onShare: (DocumentItem) -> Unit,
     onBack: () -> Unit
@@ -477,6 +576,17 @@ fun SlidesWorkspaceView(
     var slides by remember(document.id) { mutableStateOf(initialSlides) }
     var currentIdx by remember(document.id) { mutableIntStateOf(0) }
     var isPresenterMode by remember { mutableStateOf(false) }
+    var selectedThemeIdx by remember(document.id) { mutableIntStateOf(0) }
+
+    val slideThemes = remember {
+        listOf(
+            Triple("Executive Navy", Color(0xFF0F172A), Color(0xFFF8FAFC)),
+            Triple("Minimal Light", Color(0xFFFFFFFF), Color(0xFF0F172A)),
+            Triple("Emerald Slate", Color(0xFF064E3B), Color(0xFFECFDF5)),
+            Triple("Royal Indigo", Color(0xFF1E1B4B), Color(0xFFEEF2FF))
+        )
+    }
+    val (_, themeBg, themeFg) = slideThemes[selectedThemeIdx]
 
     val safeIdx = currentIdx.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
     val activeSlide = slides.getOrElse(safeIdx) { SlideItemModel(1, "Slide 1", "") }
@@ -600,6 +710,12 @@ fun SlidesWorkspaceView(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
+                IconButton(
+                    onClick = { onSaveDeckPptx(document, slides) },
+                    modifier = Modifier.testTag("slides_save_pptx_button")
+                ) {
+                    Icon(Icons.Filled.Save, contentDescription = "Save PPTX Copy")
+                }
                 IconButton(onClick = { isPresenterMode = true }, modifier = Modifier.testTag("slides_presenter_button")) {
                     Icon(Icons.Filled.PresentToAll, contentDescription = "Presenter Mode")
                 }
@@ -635,7 +751,7 @@ fun SlidesWorkspaceView(
             }
         }
 
-        // Editable Slide Canvas
+        // Editable Slide Canvas + Live 16:9 Visual Slide Preview
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -645,6 +761,67 @@ fun SlidesWorkspaceView(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 16:9 Visual Slide Preview Card (with theme + embedded image)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f),
+                shape = RoundedCornerShape(16.dp),
+                color = themeBg,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = activeSlide.title.ifBlank { "Slide ${safeIdx + 1}" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = themeFg,
+                            maxLines = 2
+                        )
+                        Text(
+                            text = activeSlide.body.ifBlank { "Edit slide content below…" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = themeFg.copy(alpha = 0.85f),
+                            maxLines = 4
+                        )
+                    }
+                    activeSlide.embeddedImageBytes?.let { imgBytes ->
+                        val bmp = remember(activeSlide.number, imgBytes.size) {
+                            runCatching { BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size)?.asImageBitmap() }.getOrNull()
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = "Embedded slide image",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(72.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Slide Theme Switcher
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(slideThemes) { idx, (label, _, _) ->
+                    FilterChip(
+                        selected = selectedThemeIdx == idx,
+                        onClick = { selectedThemeIdx = idx },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = activeSlide.title,
                 onValueChange = { newTitle -> updateActiveSlide { it.copy(title = newTitle) } },

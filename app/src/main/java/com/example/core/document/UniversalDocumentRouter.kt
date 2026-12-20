@@ -31,6 +31,7 @@ class UniversalDocumentEditorDescriptor : DocumentEngine {
     override val engineName: String = "MindSparQ Universal Document & Data Editor"
     override val supportedFormats: Set<DocumentFormat> = setOf(
         DocumentFormat.DOCX,
+        DocumentFormat.DOC,
         DocumentFormat.ODT,
         DocumentFormat.RTF,
         DocumentFormat.TXT,
@@ -57,9 +58,11 @@ class UniversalSpreadsheetEngineDescriptor : DocumentEngine {
     override val supportedFormats: Set<DocumentFormat> = setOf(
         DocumentFormat.XLSX,
         DocumentFormat.XLSM,
+        DocumentFormat.XLS,
         DocumentFormat.ODS,
         DocumentFormat.CSV,
-        DocumentFormat.TSV
+        DocumentFormat.TSV,
+        DocumentFormat.SAV
     )
 
     override fun capabilitiesFor(document: DocumentSource): Set<EngineCapability> =
@@ -76,6 +79,7 @@ class UniversalSlidesEngineDescriptor : DocumentEngine {
     override val supportedFormats: Set<DocumentFormat> = setOf(
         DocumentFormat.PPTX,
         DocumentFormat.PPSX,
+        DocumentFormat.PPT,
         DocumentFormat.ODP
     )
 
@@ -151,9 +155,6 @@ class LegacyOfficeExternalDescriptor : DocumentEngine {
     override val id: String = "legacy-office-inspector"
     override val engineName: String = "Legacy Binary Inspector (Safe Handoff)"
     override val supportedFormats: Set<DocumentFormat> = setOf(
-        DocumentFormat.DOC,
-        DocumentFormat.XLS,
-        DocumentFormat.PPT,
         DocumentFormat.EPUB
     )
 

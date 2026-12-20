@@ -104,6 +104,8 @@ fun SettingsScreen(
     onToggleHighThinkingDefault: (Boolean) -> Unit,
     onClearRenderCache: () -> Unit,
     onClearAiHistory: () -> Unit,
+    biometricLockEnabled: Boolean = false,
+    onToggleBiometricLock: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var geminiKeyDraft by remember { mutableStateOf("") }
@@ -681,6 +683,26 @@ fun SettingsScreen(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Biometric App Lock", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Require Fingerprint, Face, or Device PIN on app launch",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = biometricLockEnabled,
+                            onCheckedChange = onToggleBiometricLock,
+                            modifier = Modifier.testTag("settings_biometric_lock_switch")
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
@@ -704,13 +726,12 @@ fun SettingsScreen(
             // 7. Complete Phase 1–3 Active Engine Matrix
             item {
                 SettingsCard(title = stringResource(R.string.settings_engines)) {
-                    EngineRow("PDF Suite (Phase 1+2)", "Native Render · Markup Edit · Split/Merge · OCR", "Active", true)
-                    EngineRow("Word & Notes (Phase 3)", "DOCX / ODT / RTF / MD Editor + DOCX/PDF Export", "Active", true)
-                    EngineRow("Sheets & CSV (Phase 3)", "XLSX / ODS / CSV Grid + Live Formula Engine", "Active", true)
-                    EngineRow("Slides & Presenter", "PPTX / ODP Slide Editor + Presenter + PDF Deck", "Active", true)
-                    EngineRow("Code, SAP & Archives", "JSON/XML/SQL Validator · Zip-Slip Safe Extractor", "Active", true)
-                    EngineRow("AI Multi-Provider Hub", "Firebase AI Logic · Custom Gemini · OpenRouter OSS", "Active", true)
-                    EngineRow("Security & Auth", "Android Keystore AES-256 · Google Sign-In · SAF", "Active", true)
+                    EngineRow("PDF Suite (PDFBox-Android)", "Lossless Vector Markup · Split/Merge · Password Unlock · Text Extract", "Active", true)
+                    EngineRow("Rich Word & Notes Engine", "DOCX / DOC / ODT / RTF / MD · Formatting Toolbar · Tables · Images", "Active", true)
+                    EngineRow("Enterprise Sheets & SAV", "XLSX / XLS / CSV / ODS / SAV · 35+ Formulas · Live Bar Charts", "Active", true)
+                    EngineRow("Slides & Presenter Engine", "PPTX / PPT / ODP · 16:9 Canvas · Themes · Embedded Images · PPTX Save", "Active", true)
+                    EngineRow("AI Multi-Provider Copilot", "Firebase Gemini 4 · SSE Streaming · Safe Diff Preview & Rollback", "Active", true)
+                    EngineRow("Enterprise Security", "SQLCipher AES-256 DB · Fail-Closed Keystore · Biometric App Lock", "Active", true)
                 }
             }
 

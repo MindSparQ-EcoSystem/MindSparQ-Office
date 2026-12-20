@@ -72,32 +72,25 @@ data class AiProviderHubState(
 
 fun defaultGeminiCatalog(): List<RemoteAiModel> = listOf(
     RemoteAiModel(
-        id = "gemini-2.5-pro",
-        displayName = "Gemini 2.5 Pro",
-        provider = AiProviderType.GEMINI_API,
-        contextLength = 1_048_576,
-        description = "Flagship reasoning, coding & long-document analysis"
-    ),
-    RemoteAiModel(
-        id = "gemini-2.5-flash",
-        displayName = "Gemini 2.5 Flash",
+        id = "gemini-4-hydrogen",
+        displayName = "Gemini 4 Hydrogen",
         provider = AiProviderType.GEMINI_API,
         contextLength = 1_048_576,
         description = "Fast multimodal document & bilingual Nepali/EN intelligence"
     ),
     RemoteAiModel(
-        id = "gemini-2.5-flash-lite",
-        displayName = "Gemini 2.5 Flash-Lite",
+        id = "gemini-4-carbon",
+        displayName = "Gemini 4 Carbon",
+        provider = AiProviderType.GEMINI_API,
+        contextLength = 1_048_576,
+        description = "Flagship deep reasoning, coding & long-document analysis"
+    ),
+    RemoteAiModel(
+        id = "gemini-3.5-flash-lite",
+        displayName = "Gemini 3.5 Flash-Lite",
         provider = AiProviderType.GEMINI_API,
         contextLength = 1_048_576,
         description = "Ultra-fast low-latency drafting & summarization"
-    ),
-    RemoteAiModel(
-        id = "gemini-2.0-flash",
-        displayName = "Gemini 2.0 Flash",
-        provider = AiProviderType.GEMINI_API,
-        contextLength = 1_048_576,
-        description = "Balanced multimodal everyday productivity"
     )
 )
 

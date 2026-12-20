@@ -9,7 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -66,9 +66,12 @@ tailrec fun Context?.findHostActivity(): Activity? = when (this) {
  */
 class GoogleAuthManager {
 
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrElse { e ->
+        Log.w(TAG, "FirebaseAuth unavailable (google-services.json missing); running in Local-First mode.", e)
+        null
+    }
 
-    private val _profile = MutableStateFlow(mapUser(auth.currentUser))
+    private val _profile = MutableStateFlow(mapUser(auth?.currentUser))
     val profile: StateFlow<UserProfileState> = _profile.asStateFlow()
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -79,7 +82,7 @@ class GoogleAuthManager {
     }
 
     init {
-        auth.addAuthStateListener(authListener)
+        auth?.addAuthStateListener(authListener)
     }
 
     fun clearError() {
@@ -92,6 +95,14 @@ class GoogleAuthManager {
         onSuccess: (UserProfileState) -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
+        val firebaseAuth = auth
+        if (firebaseAuth == null) {
+            val msg = "Firebase Sign-In is not configured in this local build. Continuing in Local-First mode."
+            _profile.update { it.copy(isLoading = false, errorMessage = msg) }
+            onError(msg)
+            return
+        }
+
         val activity = context.findHostActivity()
         if (activity == null) {
             val msg = "Unable to launch Google Sign-In without an Activity context."
@@ -101,7 +112,12 @@ class GoogleAuthManager {
         }
 
         val webClientId = try {
-            context.getString(R.string.default_web_client_id)
+            val resId = context.resources.getIdentifier(
+                "default_web_client_id",
+                "string",
+                context.packageName
+            )
+            if (resId != 0) context.getString(resId) else ""
         } catch (_: Exception) {
             ""
         }
@@ -127,7 +143,7 @@ class GoogleAuthManager {
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
                     val firebaseCred = GoogleAuthProvider.getCredential(googleToken, null)
-                    val authResult = auth.signInWithCredential(firebaseCred).await()
+                    val authResult = firebaseAuth.signInWithCredential(firebaseCred).await()
                     val mapped = mapUser(authResult.user)
                     _profile.value = mapped
                     onSuccess(mapped)
@@ -139,6 +155,11 @@ class GoogleAuthManager {
             } catch (e: GetCredentialCancellationException) {
                 Log.w(TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
                 _profile.update { it.copy(isLoading = false) }
+            } catch (e: NoCredentialException) {
+                Log.w(TAG, "No Google credentials available on device: ${e.message}", e)
+                val msg = "No Google account available on this device. Add a Google account in device Settings or continue in Local-First mode."
+                _profile.update { it.copy(isLoading = false, errorMessage = msg) }
+                onError(msg)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -164,7 +185,7 @@ class GoogleAuthManager {
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to clear Credential Manager state: ${e.message}")
                 } finally {
-                    auth.signOut()
+                    auth?.signOut()
                     _profile.value = mapUser(null)
                     onComplete()
                 }
@@ -173,7 +194,7 @@ class GoogleAuthManager {
     }
 
     fun dispose() {
-        auth.removeAuthStateListener(authListener)
+        auth?.removeAuthStateListener(authListener)
     }
 
     private fun mapUser(user: FirebaseUser?): UserProfileState {

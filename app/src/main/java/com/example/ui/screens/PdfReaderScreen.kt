@@ -163,6 +163,7 @@ fun PdfReaderScreen(
     onShare: (DocumentItem) -> Unit,
     onOpenExternal: (DocumentItem) -> Unit,
     onRepickFile: () -> Unit,
+    onUnlockPasswordPdf: (DocumentItem, String) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     BackHandler {
@@ -205,6 +206,7 @@ fun PdfReaderScreen(
                 document = state.document,
                 kind = state.kind,
                 detail = state.detail,
+                onUnlockPassword = { password -> onUnlockPasswordPdf(state.document, password) },
                 onOpenExternal = { onOpenExternal(state.document) },
                 onRepickFile = onRepickFile,
                 onBack = onBack
@@ -1396,10 +1398,12 @@ private fun PdfErrorView(
     document: DocumentItem,
     kind: PdfErrorKind,
     detail: String,
+    onUnlockPassword: (String) -> Unit,
     onOpenExternal: () -> Unit,
     onRepickFile: () -> Unit,
     onBack: () -> Unit
 ) {
+    var passwordInput by remember(document.id) { mutableStateOf("") }
     val (icon, title, body) = when (kind) {
         PdfErrorKind.PASSWORD_PROTECTED -> Triple(
             Icons.Filled.Lock,
@@ -1461,6 +1465,29 @@ private fun PdfErrorView(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (kind == PdfErrorKind.PASSWORD_PROTECTED) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = { passwordInput = it },
+                        label = { Text("PDF Password") },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pdf_password_input")
+                    )
+                    Button(
+                        onClick = { onUnlockPassword(passwordInput) },
+                        enabled = passwordInput.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pdf_unlock_button")
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Unlock PDF")
+                    }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
