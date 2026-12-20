@@ -7,10 +7,12 @@ import android.widget.VideoView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -78,14 +82,19 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.core.model.DocumentFormat
 import com.example.core.model.DocumentItem
 import com.example.engine.office.ArchiveEntryInfo
 import com.example.engine.office.SlideItemModel
+import com.example.engine.office.SlideTextAlign
+import com.example.engine.office.SlideVisualElement
 import com.example.engine.office.SpreadsheetFormulaEngine
 import com.example.engine.office.WorkbookModel
 import com.example.engine.office.WorksheetModel
@@ -576,17 +585,7 @@ fun SlidesWorkspaceView(
     var slides by remember(document.id) { mutableStateOf(initialSlides) }
     var currentIdx by remember(document.id) { mutableIntStateOf(0) }
     var isPresenterMode by remember { mutableStateOf(false) }
-    var selectedThemeIdx by remember(document.id) { mutableIntStateOf(0) }
-
-    val slideThemes = remember {
-        listOf(
-            Triple("Executive Navy", Color(0xFF0F172A), Color(0xFFF8FAFC)),
-            Triple("Minimal Light", Color(0xFFFFFFFF), Color(0xFF0F172A)),
-            Triple("Emerald Slate", Color(0xFF064E3B), Color(0xFFECFDF5)),
-            Triple("Royal Indigo", Color(0xFF1E1B4B), Color(0xFFEEF2FF))
-        )
-    }
-    val (_, themeBg, themeFg) = slideThemes[selectedThemeIdx]
+    var isEditMode by remember(document.id) { mutableStateOf(false) }
 
     val safeIdx = currentIdx.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
     val activeSlide = slides.getOrElse(safeIdx) { SlideItemModel(1, "Slide 1", "") }
@@ -596,14 +595,14 @@ fun SlidesWorkspaceView(
     }
 
     if (isPresenterMode) {
-        // Distraction-Free Full-Screen Presenter Mode
+        // Distraction-Free Full-Screen WYSIWYG Presenter Mode
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF0A0F1A))
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(24.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -623,27 +622,21 @@ fun SlidesWorkspaceView(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 24.dp),
-                verticalArrangement = Arrangement.Center
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = activeSlide.title,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = activeSlide.body.ifBlank { "(No slide body text)" },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color(0xFFE2E8F0)
+                WysiwygSlideCanvas(
+                    slide = activeSlide,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 if (activeSlide.speakerNotes.isNotBlank()) {
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(16.dp))
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF162033)
+                        color = Color(0xFF162033),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Text("Speaker Notes", style = MaterialTheme.typography.labelMedium, color = Color(0xFF7CB2FF))
@@ -683,6 +676,7 @@ fun SlidesWorkspaceView(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        // Minimal Executive Top Header
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
@@ -699,15 +693,22 @@ fun SlidesWorkspaceView(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = SmartFilenameFormatter.formatMiddleEllipsis(document.displayName, 24),
+                        text = SmartFilenameFormatter.formatMiddleEllipsis(document.displayName, 22),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                     Text(
-                        text = "${document.format.badge} · Slide ${safeIdx + 1} of ${slides.size}",
+                        text = "${document.format.badge} · Slide ${safeIdx + 1} / ${slides.size}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                IconButton(onClick = { isEditMode = !isEditMode }) {
+                    Icon(
+                        imageVector = if (isEditMode) Icons.Filled.Check else Icons.Filled.Edit,
+                        contentDescription = if (isEditMode) "Done Editing" else "Edit Slide Text",
+                        tint = if (isEditMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
                 }
                 IconButton(
@@ -725,136 +726,173 @@ fun SlidesWorkspaceView(
             }
         }
 
-        // Slide Filmstrip
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            itemsIndexed(slides) { idx, slide ->
-                FilterChip(
-                    selected = idx == safeIdx,
-                    onClick = { currentIdx = idx },
-                    label = { Text("Slide ${idx + 1}") }
-                )
-            }
-            item {
-                FilterChip(
-                    selected = false,
-                    onClick = {
-                        val nextNum = slides.size + 1
-                        slides = slides + SlideItemModel(nextNum, "Slide $nextNum", "")
-                        currentIdx = slides.lastIndex
-                    },
-                    label = { Text("+ Slide") },
-                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
-            }
-        }
-
-        // Editable Slide Canvas + Live 16:9 Visual Slide Preview
+        // Main WYSIWYG Visual Slide Viewport (renders exact slide layout, backgrounds, images, tables & shapes)
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .widthIn(max = 800.dp)
+                .widthIn(max = 900.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 16:9 Visual Slide Preview Card (with theme + embedded image)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
-                shape = RoundedCornerShape(16.dp),
-                color = themeBg,
-                shadowElevation = 4.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            WysiwygSlideCanvas(
+                slide = activeSlide,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Quick Prev / Next Navigation Bar right below the slide
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                FilledTonalButton(
+                    onClick = { if (safeIdx > 0) currentIdx = safeIdx - 1 },
+                    enabled = safeIdx > 0,
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = activeSlide.title.ifBlank { "Slide ${safeIdx + 1}" },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = themeFg,
-                            maxLines = 2
-                        )
-                        Text(
-                            text = activeSlide.body.ifBlank { "Edit slide content below…" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = themeFg.copy(alpha = 0.85f),
-                            maxLines = 4
-                        )
-                    }
-                    activeSlide.embeddedImageBytes?.let { imgBytes ->
-                        val bmp = remember(activeSlide.number, imgBytes.size) {
-                            runCatching { BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size)?.asImageBitmap() }.getOrNull()
-                        }
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = "Embedded slide image",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(72.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous slide")
+                    Text("Prev")
+                }
+                Text(
+                    text = "Slide ${safeIdx + 1} of ${slides.size}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = { if (safeIdx < slides.lastIndex) currentIdx = safeIdx + 1 },
+                    enabled = safeIdx < slides.lastIndex,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Next")
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next slide")
+                }
+            }
+
+            // Visual Slide Filmstrip Thumbnails
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 4.dp)
+            ) {
+                itemsIndexed(slides) { idx, slide ->
+                    val isCurrent = idx == safeIdx
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(128.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(
+                                width = if (isCurrent) 2.dp else 1.dp,
+                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(10.dp)
                             )
+                            .clickable { currentIdx = idx }
+                            .padding(4.dp)
+                    ) {
+                        WysiwygSlideCanvas(
+                            slide = slide,
+                            modifier = Modifier.fillMaxWidth(),
+                            isThumbnail = true
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "${idx + 1}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .width(90.dp)
+                            .height(82.dp)
+                            .clickable {
+                                val nextNum = slides.size + 1
+                                slides = slides + SlideItemModel(nextNum, "Slide $nextNum", "")
+                                currentIdx = slides.lastIndex
+                                isEditMode = true
+                            }
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add Slide")
+                            Text("Add", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
             }
 
-            // Slide Theme Switcher
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(slideThemes) { idx, (label, _, _) ->
-                    FilterChip(
-                        selected = selectedThemeIdx == idx,
-                        onClick = { selectedThemeIdx = idx },
-                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                    )
+            // Speaker Notes Card (in View mode if notes exist)
+            if (!isEditMode && activeSlide.speakerNotes.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "Speaker Notes",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(activeSlide.speakerNotes, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
 
-            OutlinedTextField(
-                value = activeSlide.title,
-                onValueChange = { newTitle -> updateActiveSlide { it.copy(title = newTitle) } },
-                label = { Text("Slide Title") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = activeSlide.body,
-                onValueChange = { newBody -> updateActiveSlide { it.copy(body = newBody) } },
-                label = { Text("Slide Content (Bullets & Text)") },
-                minLines = 6,
-                maxLines = 12,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = activeSlide.speakerNotes,
-                onValueChange = { notes -> updateActiveSlide { it.copy(speakerNotes = notes) } },
-                label = { Text("Speaker Notes") },
-                minLines = 3,
-                maxLines = 6,
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (slides.size > 1) {
-                OutlinedButton(
-                    onClick = {
-                        slides = slides.filterIndexed { idx, _ -> idx != safeIdx }
-                        currentIdx = (safeIdx - 1).coerceAtLeast(0)
+            // Edit Mode Controls (hidden by default so slides open cleanly as visual slides!)
+            if (isEditMode) {
+                OutlinedTextField(
+                    value = activeSlide.title,
+                    onValueChange = { newTitle ->
+                        updateActiveSlide { it.copy(title = newTitle, visualElements = emptyList()) }
+                    },
+                    label = { Text("Slide Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = activeSlide.body,
+                    onValueChange = { newBody ->
+                        updateActiveSlide { it.copy(body = newBody, visualElements = emptyList()) }
+                    },
+                    label = { Text("Slide Content") },
+                    minLines = 4,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = activeSlide.speakerNotes,
+                    onValueChange = { notes -> updateActiveSlide { it.copy(speakerNotes = notes) } },
+                    label = { Text("Speaker Notes") },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (slides.size > 1) {
+                    OutlinedButton(
+                        onClick = {
+                            slides = slides.filterIndexed { idx, _ -> idx != safeIdx }
+                            currentIdx = (safeIdx - 1).coerceAtLeast(0)
+                        }
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Remove Slide ${safeIdx + 1}")
                     }
-                ) {
-                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Remove Slide ${safeIdx + 1}")
                 }
             }
         }
@@ -897,6 +935,197 @@ fun SlidesWorkspaceView(
             }
         }
     }
+}
+
+/**
+ * True WYSIWYG PowerPoint Slide Canvas:
+ * Renders the slide's actual aspect ratio, background color/image, and every positioned
+ * shape, image, table, and formatted text run at its exact OOXML coordinates.
+ */
+@Composable
+private fun WysiwygSlideCanvas(
+    slide: SlideItemModel,
+    modifier: Modifier = Modifier,
+    isThumbnail: Boolean = false
+) {
+    val bgColor = parseSlideHexColor(slide.backgroundColorHex) ?: Color.White
+    Surface(
+        modifier = modifier.aspectRatio(slide.aspectRatio.coerceIn(1.2f, 2.2f)),
+        shape = RoundedCornerShape(if (isThumbnail) 6.dp else 12.dp),
+        color = bgColor,
+        shadowElevation = if (isThumbnail) 1.dp else 4.dp,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val canvasW = maxWidth
+            val canvasH = maxHeight
+            // Scale PowerPoint points (based on 960pt widescreen canvas) proportionally to current viewport width
+            val ptScale = (canvasW.value / 720f).coerceIn(0.14f, 1.8f)
+
+            // 1. Slide Background Image (if present)
+            slide.backgroundImageBytes?.let { bgBytes ->
+                val bgBmp = remember(slide.number, bgBytes.size) {
+                    runCatching { BitmapFactory.decodeByteArray(bgBytes, 0, bgBytes.size)?.asImageBitmap() }.getOrNull()
+                }
+                if (bgBmp != null) {
+                    Image(
+                        bitmap = bgBmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            // 2. Render Exact Positioned Visual Elements (or clean proportional fallback for newly created slides)
+            if (slide.visualElements.isNotEmpty()) {
+                slide.visualElements.forEachIndexed { eIdx, el ->
+                    val xDp = canvasW * el.leftFrac
+                    val yDp = canvasH * el.topFrac
+                    val wDp = canvasW * el.widthFrac
+                    val hDp = canvasH * el.heightFrac
+
+                    when (el) {
+                        is SlideVisualElement.ImageBox -> {
+                            val bmp = remember(slide.number, eIdx, el.imageBytes.size) {
+                                runCatching { BitmapFactory.decodeByteArray(el.imageBytes, 0, el.imageBytes.size)?.asImageBitmap() }.getOrNull()
+                            }
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = "Slide visual image",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .offset(x = xDp, y = yDp)
+                                        .width(wDp)
+                                        .height(hDp)
+                                )
+                            }
+                        }
+
+                        is SlideVisualElement.TextShape -> {
+                            val fillColor = parseSlideHexColor(el.fillColorHex)
+                            val borderColor = parseSlideHexColor(el.borderColorHex)
+                            val shapeRadius = if (el.isRounded) (8f * ptScale).dp else 2.dp
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = xDp, y = yDp)
+                                    .width(wDp)
+                                    .height(hDp)
+                                    .clip(RoundedCornerShape(shapeRadius))
+                                    .then(if (fillColor != null) Modifier.background(fillColor) else Modifier)
+                                    .then(
+                                        if (borderColor != null) Modifier.border(0.75.dp, borderColor, RoundedCornerShape(shapeRadius))
+                                        else Modifier
+                                    )
+                                    .padding(horizontal = (6f * ptScale).dp, vertical = (3f * ptScale).dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy((2f * ptScale).dp)
+                                ) {
+                                    el.paragraphs.forEach { para ->
+                                        val align = when (para.align) {
+                                            SlideTextAlign.LEFT -> TextAlign.Start
+                                            SlideTextAlign.CENTER -> TextAlign.Center
+                                            SlideTextAlign.RIGHT -> TextAlign.End
+                                            SlideTextAlign.JUSTIFY -> TextAlign.Justify
+                                        }
+                                        val scaledSp = (para.fontSizePt * ptScale).coerceIn(if (isThumbnail) 4f else 7.5f, 44f)
+                                        val txtColor = parseSlideHexColor(para.colorHex) ?: Color(0xFF0F172A)
+                                        Text(
+                                            text = if (para.isBullet) "• ${para.text}" else para.text,
+                                            color = txtColor,
+                                            fontSize = scaledSp.sp,
+                                            lineHeight = (scaledSp * 1.22f).sp,
+                                            fontWeight = if (para.isBold) FontWeight.Bold else FontWeight.Normal,
+                                            fontStyle = if (para.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                            textAlign = align,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        is SlideVisualElement.TableBox -> {
+                            val headerBg = parseSlideHexColor(el.headerBgHex) ?: Color(0xFF1E3A8A)
+                            val cellSp = (11f * ptScale).coerceIn(if (isThumbnail) 3.5f else 6.5f, 16f)
+                            Column(
+                                modifier = Modifier
+                                    .offset(x = xDp, y = yDp)
+                                    .width(wDp)
+                                    .height(hDp)
+                                    .border(0.5.dp, Color(0xFFCBD5E1))
+                            ) {
+                                el.rows.forEachIndexed { rIdx, row ->
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .background(if (rIdx == 0) headerBg else if (rIdx % 2 == 1) Color.White else Color(0xFFF8FAFC))
+                                    ) {
+                                        row.forEach { cell ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxSize()
+                                                    .border(0.35.dp, Color(0xFFCBD5E1))
+                                                    .padding(horizontal = (3f * ptScale).dp, vertical = (1f * ptScale).dp),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                Text(
+                                                    text = cell,
+                                                    fontSize = cellSp.sp,
+                                                    lineHeight = (cellSp * 1.15f).sp,
+                                                    color = if (rIdx == 0) Color.White else Color(0xFF0F172A),
+                                                    fontWeight = if (rIdx == 0) FontWeight.Bold else FontWeight.Normal,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Clean visual fallback for newly added/edited slides without OOXML coordinates
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding((22f * ptScale).dp),
+                    verticalArrangement = Arrangement.spacedBy((10f * ptScale).dp)
+                ) {
+                    Text(
+                        text = slide.title.ifBlank { "Slide ${slide.number}" },
+                        fontSize = (28f * ptScale).coerceIn(6f, 32f).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0F172A),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (slide.body.isNotBlank()) {
+                        Text(
+                            text = slide.body,
+                            fontSize = (16f * ptScale).coerceIn(4.5f, 20f).sp,
+                            lineHeight = (22f * ptScale).coerceIn(6f, 26f).sp,
+                            color = Color(0xFF334155),
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun parseSlideHexColor(hex: String?): Color? {
+    if (hex.isNullOrBlank()) return null
+    return runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull()
 }
 
 /**

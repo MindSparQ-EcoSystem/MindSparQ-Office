@@ -3,10 +3,14 @@ package com.example
 import com.example.engine.office.InlineSpan
 import com.example.engine.office.InlineSpanEngine
 import com.example.engine.office.ParagraphBlockStyle
+import com.example.engine.office.PresentationDeckEngine
 import com.example.engine.office.RichBlock
 import com.example.engine.office.RichDocumentModel
 import com.example.engine.office.RichDocxEngine
 import com.example.engine.office.RichTextAlign
+import com.example.engine.office.SlideItemModel
+import com.example.engine.office.SlideVisualElement
+import com.example.engine.office.TyporaMarkdownRenderer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -224,5 +228,53 @@ class PhaseBRichDocxTests {
         assertEquals("boldWord", para.text.substring(para.spans[0].start, para.spans[0].end))
         assertTrue(para.spans[0].isBold)
         assertEquals("#DC2626", para.spans[0].textColorHex)
+    }
+
+    @Test
+    fun typoraMarkdownRenderer_preservesCenteredGroupsGfmTablesAndSanitizesScripts() {
+        val md = """
+            <div align="center">
+            # MindSparQ Executive Report
+            **Centered Subtitle**
+            </div>
+
+            | Module | Status | Score |
+            | :--- | :---: | ---: |
+            | Word | Ready | 9.5 |
+            | Slides | WYSIWYG | 9.5 |
+
+            <script>alert('xss')</script>
+        """.trimIndent()
+
+        val html = TyporaMarkdownRenderer.renderToHtml(md, isDarkTheme = false)
+        assertTrue(html.contains("""<div align="center">"""))
+        assertTrue(html.contains("<h1>MindSparQ Executive Report</h1>"))
+        assertTrue(html.contains("<strong>Centered Subtitle</strong>"))
+        assertTrue(html.contains("""<div class="table-wrap"><table>"""))
+        assertTrue(html.contains("""style="text-align:center""""))
+        assertTrue(html.contains("""style="text-align:right""""))
+        assertFalse("Script tags must be stripped", html.contains("<script>"))
+    }
+
+    @Test
+    fun pptxVisualSlideParser_extractsPositionedVisualElementsWithExactCoordinates() {
+        val slides = listOf(
+            SlideItemModel(
+                number = 1,
+                title = "Quarterly Growth",
+                body = "Revenue up 34%\nExpansion across Nepal"
+            )
+        )
+        val pptxBytes = PresentationDeckEngine.buildPptxBytes(slides)
+        val parsed = PresentationDeckEngine.parsePptx(ByteArrayInputStream(pptxBytes))
+
+        assertEquals(1, parsed.size)
+        val slide = parsed[0]
+        assertEquals(16f / 9f, slide.aspectRatio, 0.02f)
+        val shapes = slide.visualElements.filterIsInstance<SlideVisualElement.TextShape>()
+        assertEquals(2, shapes.size)
+        assertEquals("Quarterly Growth", shapes[0].paragraphs.first().text)
+        assertTrue(shapes[0].topFrac < shapes[1].topFrac)
+        assertTrue(shapes[0].widthFrac > 0.8f)
     }
 }

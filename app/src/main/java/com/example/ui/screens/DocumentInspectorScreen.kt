@@ -235,6 +235,7 @@ fun DocumentInspectorScreen(
                     RichDocumentEditorView(
                         document = state.document,
                         initialRichDoc = state.richDocument,
+                        rawMarkdown = if (state.document.format == DocumentFormat.MARKDOWN) state.textContent else null,
                         onSaveRichDocx = onSaveRichDocx,
                         onExportToPdf = onExportTextToPdf,
                         onAnalyzeWithAi = onAnalyzeTextWithAi,

@@ -1027,18 +1027,28 @@ data class SlideItemModel(
     val title: String,
     val body: String,
     val speakerNotes: String = "",
-    val embeddedImageBytes: ByteArray? = null
+    val embeddedImageBytes: ByteArray? = null,
+    val aspectRatio: Float = 16f / 9f,
+    val backgroundColorHex: String = "#FFFFFF",
+    val backgroundImageBytes: ByteArray? = null,
+    val visualElements: List<SlideVisualElement> = emptyList()
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is SlideItemModel) return false
         return number == other.number && title == other.title && body == other.body &&
             speakerNotes == other.speakerNotes &&
+            aspectRatio == other.aspectRatio &&
+            backgroundColorHex == other.backgroundColorHex &&
+            visualElements == other.visualElements &&
             ((embeddedImageBytes == null && other.embeddedImageBytes == null) ||
-                (embeddedImageBytes != null && other.embeddedImageBytes != null && embeddedImageBytes.contentEquals(other.embeddedImageBytes)))
+                (embeddedImageBytes != null && other.embeddedImageBytes != null && embeddedImageBytes.contentEquals(other.embeddedImageBytes))) &&
+            ((backgroundImageBytes == null && other.backgroundImageBytes == null) ||
+                (backgroundImageBytes != null && other.backgroundImageBytes != null && backgroundImageBytes.contentEquals(other.backgroundImageBytes)))
     }
     override fun hashCode(): Int =
-        listOf(number, title, body, speakerNotes).hashCode() * 31 + (embeddedImageBytes?.contentHashCode() ?: 0)
+        listOf(number, title, body, speakerNotes, aspectRatio, backgroundColorHex, visualElements).hashCode() * 31 +
+            (embeddedImageBytes?.contentHashCode() ?: 0)
 }
 
 object PresentationDeckEngine {
@@ -1085,6 +1095,10 @@ object PresentationDeckEngine {
         }
 
         val entriesLower = xmlEntries.entries.associate { it.key.lowercase() to it.value }
+        val (slideW, slideH) = PptxVisualSlideParser.parseSlideSize(entriesLower["ppt/presentation.xml"])
+        val themeColors = PptxVisualSlideParser.parseThemeColors(
+            entriesLower.entries.firstOrNull { it.key.startsWith("ppt/theme/theme") && it.key.endsWith(".xml") }?.value
+        )
         val slideKeys = xmlEntries.keys
             .filter { Regex("^ppt/slides/slide\\d+\\.xml$", RegexOption.IGNORE_CASE).matches(it) }
             .sortedBy { Regex("\\d+").find(it)?.value?.toIntOrNull() ?: 0 }
@@ -1092,24 +1106,35 @@ object PresentationDeckEngine {
         return slideKeys.mapIndexed { idx, key ->
             val slideNum = idx + 1
             val rawNum = Regex("\\d+").find(key)?.value?.toIntOrNull() ?: slideNum
-            val paragraphs = extractPptxParagraphs(xmlEntries[key].orEmpty())
-            val title = paragraphs.firstOrNull()?.take(120) ?: "Slide $slideNum"
-            val body = paragraphs.drop(1).joinToString("\n")
+            val slideXml = xmlEntries[key].orEmpty()
+            val relsKey = "ppt/slides/_rels/slide$rawNum.xml.rels"
             val notesKey = "ppt/notesslides/notesslide$rawNum.xml"
             val notes = entriesLower[notesKey]?.let { extractPptxParagraphs(it).joinToString("\n") }.orEmpty()
 
-            // Resolve first embedded image on this slide (if any)
-            val relsKey = "ppt/slides/_rels/slide$rawNum.xml.rels"
-            val slideImg = relEntries[relsKey]?.let { relsXml ->
-                val imgTarget = Regex("""Target="([^"]*\.(?:png|jpg|jpeg|webp))"""", RegexOption.IGNORE_CASE)
-                    .find(relsXml)?.groupValues?.getOrNull(1)
-                if (imgTarget != null) {
-                    val normalizedTarget = "ppt/" + imgTarget.removePrefix("../").trimStart('/').lowercase()
-                    mediaByPath[normalizedTarget]
-                } else null
-            }
+            val visual = PptxVisualSlideParser.parseVisualSlide(
+                slideXml = slideXml,
+                slideRelsXml = relEntries[relsKey],
+                slideWidthEmu = slideW,
+                slideHeightEmu = slideH,
+                themeColors = themeColors,
+                xmlEntriesLower = entriesLower,
+                relEntriesLower = relEntries,
+                mediaByPath = mediaByPath,
+                slideNumber = slideNum
+            )
+            val firstImage = visual.elements.filterIsInstance<SlideVisualElement.ImageBox>().firstOrNull()?.imageBytes
 
-            SlideItemModel(slideNum, title, body, notes, slideImg)
+            SlideItemModel(
+                number = slideNum,
+                title = visual.extractedTitle,
+                body = visual.extractedBody,
+                speakerNotes = notes,
+                embeddedImageBytes = firstImage,
+                aspectRatio = visual.aspectRatio,
+                backgroundColorHex = visual.backgroundColorHex,
+                backgroundImageBytes = visual.backgroundImageBytes,
+                visualElements = visual.elements
+            )
         }.ifEmpty {
             listOf(SlideItemModel(1, "Slide 1", "Tap Edit to add slide content and speaker notes."))
         }

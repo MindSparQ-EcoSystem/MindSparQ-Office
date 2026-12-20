@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.BitmapFactory
+import android.webkit.WebView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -124,6 +125,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.core.model.DocumentItem
 import com.example.engine.office.InlineSpan
 import com.example.engine.office.InlineSpanEngine
@@ -131,6 +133,7 @@ import com.example.engine.office.ParagraphBlockStyle
 import com.example.engine.office.RichBlock
 import com.example.engine.office.RichDocumentModel
 import com.example.engine.office.RichTextAlign
+import com.example.engine.office.TyporaMarkdownRenderer
 import com.example.ui.interaction.ReaderTtsController
 import com.example.ui.interaction.SmartFilenameFormatter
 import kotlinx.coroutines.launch
@@ -147,6 +150,7 @@ import kotlinx.coroutines.launch
 fun RichDocumentEditorView(
     document: DocumentItem,
     initialRichDoc: RichDocumentModel,
+    rawMarkdown: String? = null,
     onSaveRichDocx: (DocumentItem, RichDocumentModel) -> Unit,
     onExportToPdf: (DocumentItem, String) -> Unit,
     onAnalyzeWithAi: (DocumentItem, String) -> Unit,
@@ -549,13 +553,38 @@ fun RichDocumentEditorView(
             }
         }
 
-        // 2. Document Page Canvas (Typora-Grade Exact Rendering + Live Rich Editing)
+        // 2. Document Page Canvas (Typora-Exact Live View for Markdown + Live Rich Editing)
+        val isDarkSurface = MaterialTheme.colorScheme.background.red < 0.25f
+        val useTyporaLiveView = rawMarkdown != null && !isEditMode && undoStack.isEmpty()
+
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
             contentAlignment = Alignment.TopCenter
         ) {
+            if (useTyporaLiveView) {
+                val typoraHtml = remember(rawMarkdown, isDarkSurface) {
+                    TyporaMarkdownRenderer.renderToHtml(rawMarkdown!!, isDarkTheme = isDarkSurface)
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = false
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.domStorageEnabled = false
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            loadDataWithBaseURL(null, typoraHtml, "text/html", "utf-8", null)
+                        }
+                    },
+                    update = { webView ->
+                        webView.loadDataWithBaseURL(null, typoraHtml, "text/html", "utf-8", null)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
             Surface(
                 modifier = Modifier
                     .widthIn(max = 780.dp)
@@ -632,6 +661,7 @@ fun RichDocumentEditorView(
                         }
                     }
                 }
+            }
             }
         }
 
@@ -1470,21 +1500,27 @@ private fun RichTableBlockCard(
             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
         )
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            val colCount = table.rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+            val colWidth = if (colCount <= 3) 140.dp else 132.dp
             table.rows.forEachIndexed { rIdx, row ->
                 val isHeader = rIdx == 0 && table.hasHeaderRow
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .background(
                             if (isHeader) MaterialTheme.colorScheme.surfaceContainerHighest
                             else Color.Transparent
                         )
                 ) {
-                    row.forEachIndexed { cIdx, cell ->
+                    for (cIdx in 0 until colCount) {
+                        val cell = row.getOrElse(cIdx) { "" }
                         Box(
                             modifier = Modifier
-                                .weight(1f)
+                                .width(colWidth)
                                 .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
                                 .padding(8.dp)
                         ) {
